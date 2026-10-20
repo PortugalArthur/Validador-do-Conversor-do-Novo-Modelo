@@ -2,6 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal
 from inspect import signature
+import re
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -12,6 +13,20 @@ from app_unificada.apresentacao import _Apresentacao, alinhar_colunas
 
 
 class TestApresentacaoEstetica(TestCase):
+    def test_cabecalho_reserva_espaco_e_permite_quebra_de_linha(self):
+        from app_unificada.aplicacao import CSS
+
+        regras = re.findall(r'\[data-testid="stMainBlockContainer"\]\s*\{([^}]+)\}', CSS)
+        self.assertEqual(len(regras), 2)  # Desktop e telas estreitas.
+        for regra in regras:
+            topo = re.search(r'padding-top:\s*([\d.]+)rem', regra)
+            self.assertIsNotNone(topo)
+            self.assertGreaterEqual(float(topo.group(1)), 4.5)
+        titulo = re.search(r'\.st-key-cabecalho_app h1\s*\{([^}]+)\}', CSS).group(1)
+        for declaracao in ("white-space:normal", "overflow-wrap:anywhere", "height:auto",
+                           "max-height:none", "overflow:visible"):
+            self.assertIn(declaracao, titulo)
+
     def test_alinhamento_nao_altera_dados_ordem_precisao_ou_exportacao(self):
         tabela = pd.DataFrame({"Usina": ["A"], "valor": [1.234567891234],
                                "stage_id": [0], "Status": ["DIVERGENTE"]})

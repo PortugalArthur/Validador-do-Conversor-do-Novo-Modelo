@@ -13,7 +13,8 @@ from .nomenclatura import padronizar_valor
 CSS = """
 <style>
 .stApp {background:#fff;color:#111;font-family:Arial,sans-serif;}
-[data-testid="stMainBlockContainer"] {max-width:1600px;padding-top:1.8rem;padding-bottom:2.5rem;}
+/* Reserva espaço para a barra fixa do Streamlit, inclusive com zoom. */
+[data-testid="stMainBlockContainer"] {max-width:1600px;padding-top:5rem;padding-bottom:2.5rem;}
 [data-testid="stMain"] h1,[data-testid="stMain"] h2,[data-testid="stMain"] h3,
 [data-testid="stMain"] h4,[data-testid="stMain"] h5,[data-testid="stMain"] h6 {
   color:#143d6b;font-family:Arial,sans-serif;font-weight:600;line-height:1.3;
@@ -23,7 +24,11 @@ CSS = """
 [data-testid="stMain"] h3 {font-size:1.35rem;padding:.85rem 0 .5rem;}
 [data-testid="stMain"] h4 {font-size:1.15rem;padding:.65rem 0 .4rem;}
 [data-testid="stMain"] h5,[data-testid="stMain"] h6 {font-size:1rem;padding:.5rem 0 .35rem;}
-.st-key-cabecalho_app h1 {color:#1565c0!important;font-size:2.25rem!important;line-height:1.25;}
+.st-key-cabecalho_app h1 {
+  color:#1565c0!important;font-size:2.25rem!important;line-height:1.25;
+  white-space:normal;overflow-wrap:anywhere;height:auto;max-height:none;
+  overflow:visible;padding:.25rem 0 .75rem;
+}
 [data-testid="stMarkdownContainer"] p,[data-testid="stMarkdownContainer"] li {
   font-family:Arial,sans-serif;font-size:1rem;line-height:1.55;
 }
@@ -60,7 +65,7 @@ CSS = """
   [class*="st-key-menu_cartao_"] button {min-height:3.8rem;}
 }
 @media (max-width:640px) {
-  [data-testid="stMainBlockContainer"] {padding-top:1rem;}
+  [data-testid="stMainBlockContainer"] {padding-top:4.5rem;}
   .st-key-cabecalho_app h1 {font-size:1.75rem!important;}
   [data-testid="stMetric"] {padding:.75rem;}
   [data-testid="stMetricValue"] {font-size:1.5rem;}

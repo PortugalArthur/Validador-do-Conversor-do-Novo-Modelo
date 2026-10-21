@@ -22,7 +22,7 @@ import pandas as pd
 from .correspondencia_usinas import inteiro_valido, resolver_correspondencia, ASSOCIADA
 
 PERFIL = "copper_bridge_0.17.0"
-VERSAO_MOTOR = "produtividade-entradas-2"
+VERSAO_MOTOR = "produtividade-entradas-3-sem-bloqueio-versao"
 FONTES = ("HIDR.DAT", "CONFHD.DAT", "DGER.DAT", "MODIF.DAT", "VOLREF_SAZ.DAT", "EXPH.DAT")
 CAMPO_PARQUET = "equivalent_productivity_mw_per_m3s"
 COLUNAS = ["nome_usina", "codigo_newave", "hydro_id", "stage_id", "mes_ano",
@@ -473,8 +473,8 @@ def conferir_manifesto(conteudo, fontes, confirmado, diagnosticos):
             _diagnostico(diagnosticos, "ADVERTÊNCIA", "Perfil 0.17.0 confirmado pelo usuário; manifesto/hashes não disponíveis.", bloqueante=False)
         return
     doc = json.loads(conteudo.decode("utf-8-sig"))
-    if doc.get("bridge_version") != "0.17.0":
-        _diagnostico(diagnosticos, "PROVENIÊNCIA", f"Versão do manifesto {doc.get('bridge_version')!r} incompatível com 0.17.0.")
+    # A versão declarada não bloqueia a comparação; manter a conferência das
+    # fontes e hashes sem inferir compatibilidade das premissas pelo número.
     lista = doc.get("input_files")
     if not isinstance(lista, list):
         raise ValueError("Manifesto: input_files ausente/inválido.")

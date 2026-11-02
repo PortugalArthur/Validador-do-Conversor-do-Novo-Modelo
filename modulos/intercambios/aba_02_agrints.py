@@ -6,7 +6,8 @@ estágio e patamar, rastreando PMO → buses/lines → generic constraints/bound
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import json
 import math
 import re
@@ -576,37 +577,9 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Agrupamentos de intercâmbio (AGRINT)")
-    st.markdown(
-        """
-        Valida duas etapas da conversão: a **composição direcional** dos grupos
-        e seus **limites em MWmedio por estágio e patamar**.
-
-        **Rastreamento da composição:** nomes PMO → `bus_id` → `line_id` e
-        sentido → `expression`.  
-        **Rastreamento dos limites:** grupo PMO → `AGRINT_<grupo>` →
-        `constraint_id` → `bound_upper`.
-        """
-    )
+    st.write(texto_metodologia('intercambios.agrints').split("\n\n")[0])
     with st.expander("Metodologia e diferenças esperadas"):
-        st.markdown(
-            """
-            - O `pmo.dat` fornece a composição, os coeficientes e os limites.
-            - `buses.json` e `lines.json` comprovam o sentido de cada termo.
-            - A ordem textual dos termos da expressão não altera o resultado.
-            - `generic_constraints.json` identifica dinamicamente o grupo e o ID.
-            - Patamar NEWAVE 1–3 corresponde ao `block_id` 0–2.
-            - `-1` no PMO significa período inativo; espera-se ausência no Novo Modelo.
-            - Registros com `block_id` nulo são omitidos por completo.
-            - No pós-estudo, o limite de referência vem da linha `POS` do
-              `pmo.dat`, para o mesmo grupo, mês do calendário e patamar.
-              Esse perfil mensal é repetido nos anos de pós-estudo cobertos
-              pela comparação; não é substituído pelo último ano numérico.
-              Uma referência `POS` ausente ou duplicada impede concluir a
-              validação, sem inventar um limite.
-            - A tolerância padrão de 0,5 MW contempla o arredondamento dos
-              valores impressos sem casas decimais no `pmo.dat`.
-            """
-        )
+        mostrar_metodologia(st, 'intercambios.agrints')
 
     c1, c2 = st.columns(2)
     pmo_file = entrada_compartilhada('pmo.dat')
@@ -618,7 +591,7 @@ def mostrar_aba() -> None:
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta AGRINT (MW)",
         min_value=0.0,
-        value=0.5,
+        value=padrao('aba2_tolerancia'),
         step=0.1,
         format="%.6f",
         key="aba2_tolerancia",

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import json
 import math
@@ -490,32 +491,10 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Despacho antecipado das usinas térmicas a GNL")
-    st.markdown(
-        "Esta aba verifica se a antecipação de geração apresentada pelo NEWAVE "
-        "foi gravada corretamente em `past_anticipated_commitments` no "
-        "`initial_conditions.json`. O `thermals.json` confirma a identidade da "
-        "usina térmica e a quantidade de LAGs configurada."
-    )
+    st.write(texto_metodologia('condicoes.gnl').split("\n\n")[0])
 
     with st.expander("Como a comparação é executada"):
-        st.markdown(
-            """
-Na seção **ANTECIPACAO DE GERACAO POR USINA TERMICA E POR PATAMAR
-(MW E MWmed)**, cada linha de patamar contém uma contribuição em `MWmed`.
-Como o Novo Modelo armazena um único valor por usina e período, a referência de cada
-LAG é a soma direta dessas contribuições:
-
-```text
-valor esperado do LAG = Σ MWmed dos patamares
-diferença absoluta = |value_mw Novo Modelo − valor esperado do LAG|
-```
-
-Não é aplicada conversão de unidade ou correção aos valores. A tolerância
-escolhida absorve apenas diferenças de precisão, pois o relatório do PMO imprime
-duas casas decimais. As datas de cada LAG são formadas a partir do mês e ano
-iniciais do estudo informados no próprio `pmo.dat`.
-            """
-        )
+        mostrar_metodologia(st, 'condicoes.gnl')
 
     coluna_pmo, coluna_initial, coluna_thermals = st.columns(3)
     with coluna_pmo:
@@ -528,7 +507,7 @@ iniciais do estudo informados no próprio `pmo.dat`.
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta (MW)",
         min_value=0.0,
-        value=0.02,
+        value=padrao('aba02_gnl_tolerancia'),
         step=0.01,
         format="%.6f",
         help=(

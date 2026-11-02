@@ -1,4 +1,4 @@
-"""Potência nominal total por estágio, reconstruída sem usar a saída do conversor.
+"""Potência disponível por estágio, reconstruída sem usar a saída do conversor.
 
 O cadastro desta análise é uma cópia do HIDR original. NUMCNJ/NUMMAQ/POTEFE
 nunca modificam o cadastro que alimenta as outras sete comparações da aba 5.
@@ -46,6 +46,15 @@ def inteiro(valor, campo):
     if n != int(n):
         raise ValueError(f"{campo} não é inteiro.")
     return int(n)
+
+
+def disponibilidade_hidr(registro):
+    """Taxas percentuais explícitas: nenhuma ausência é interpretada como zero."""
+    teif = numero(registro.get("teif"), "TEIF HIDR.DAT")
+    ip = numero(registro.get("ip"), "IP HIDR.DAT")
+    if teif > 100 or ip > 100:
+        raise ValueError("TEIF/IP HIDR.DAT fora do intervalo percentual de 0 a 100.")
+    return teif, ip, (1.0 - teif / 100.0) * (1.0 - ip / 100.0)
 
 
 def comandos_modif(conteudo):
@@ -237,6 +246,7 @@ def reconstruir(deck, depara, calendario, *, modif_bytes=None, exph_bytes=None,
         codigo, hid = int(vinculo.codigo_usina), int(vinculo.hydro_id)
         status = str(statuses.loc[codigo]).strip()
         reg, iniciais, potencias, fontes, eventos, habilitacao = None, {}, {}, {}, [], None
+        teif, ip, disponibilidade = None, None, None
         problema = global_erro or erros.get(codigo) or erros.get("EXPH.DAT")
         if not problema:
             try:
@@ -251,6 +261,7 @@ def reconstruir(deck, depara, calendario, *, modif_bytes=None, exph_bytes=None,
                     raise ValueError("EXPH.DAT: conjunto deve ser positivo.")
                 iniciais, potencias, fontes = configuracao(reg, comandos.get(codigo, []), conjuntos)
                 eventos, habilitacao = programacao(codigo, status, deck, iniciais, potencias, linhas)
+                teif, ip, disponibilidade = disponibilidade_hidr(reg)
             except (ValueError, KeyError, TypeError, OverflowError) as exc:
                 problema = str(exc)
         for _, est in calendario.iterrows():
@@ -258,6 +269,7 @@ def reconstruir(deck, depara, calendario, *, modif_bytes=None, exph_bytes=None,
             motivo = problema or ""
             online = {} if status == "NE" else iniciais.copy()
             parcial = None
+            nominal = None
             if not motivo:
                 consulta = min(sid, deck.horizonte.meses_estudo - 1)
                 if sid >= deck.horizonte.meses_estudo and (any(e["efetiva"] >= deck.horizonte.meses_estudo for e in eventos)
@@ -268,19 +280,20 @@ def reconstruir(deck, depara, calendario, *, modif_bytes=None, exph_bytes=None,
                         g = e["conjunto"]
                         online[g] = online.get(g, 0) + 1
                 try:
-                    parcial = sum(n * numero(potencias[g], f"Potência nominal conjunto {g}")
+                    nominal = sum(n * numero(potencias[g], f"Potência nominal conjunto {g}")
                                   for g, n in online.items() if n)
+                    parcial = nominal * disponibilidade
                 except ValueError as exc:
                     motivo = str(exc)
             referencias.append(dict(hydro_id=hid, codigo_usina=codigo,
                 nome_usina_newave=vinculo.nome_usina_newave, stage_id=sid,
                 data=est.data, periodo=est.periodo, pos_estudo=est.pos_estudo,
                 valor_newave=parcial if not motivo else None,
-                base_newave=None if status == "NE" or problema else sum(
+                base_newave=None if status == "NE" or problema else disponibilidade * sum(
                     n * numero(potencias[g], f"Potência nominal conjunto {g}") for g,n in iniciais.items() if n
                 ) if parcial is not None else None,
                 temporal_newave=parcial if eventos and not motivo else None,
-                origem_newave="HIDR_MODIF_EXPH" if eventos else "HIDR_MODIF",
+                origem_newave="HIDR_MODIF_EXPH_TEIF_IP" if eventos else "HIDR_MODIF_TEIF_IP",
                 motivo=motivo, status_confhd=status))
             if reg is not None:
                 for g in sorted(potencias):
@@ -297,6 +310,11 @@ def reconstruir(deck, depara, calendario, *, modif_bytes=None, exph_bytes=None,
                         ], ensure_ascii=False),
                         linha_modif=fontes[g][1], eventos_exph=json.dumps([e for e in eventos if e["conjunto"] == g],default=str,ensure_ascii=False),
                         termino_enchimento_stage_id=habilitacao, potencia_calculada_newave=parcial,
+                        teif_hidr_pct=reg.get("teif"), ip_hidr_pct=reg.get("ip"),
+                        teif_aplicada_pct=teif, ip_aplicada_pct=ip,
+                        origem_teif_ip="HIDR.DAT", fator_disponibilidade=disponibilidade,
+                        potencia_nominal_calculada_newave=nominal,
+                        potencia_disponivel_calculada_newave=parcial,
                         regra_pos_estudo="Configuração final do estudo" if est.pos_estudo else "Cronograma NEWAVE",
                         motivo=motivo))
     return pd.DataFrame(referencias), pd.DataFrame(auditoria)
@@ -350,7 +368,7 @@ def validar_potencia(deck, depara, calendario, hydros, bounds, tolerancia=TOLERA
                 codigo_newave=r.codigo_usina,hydro_id=hid,stage_id=sid,
                 mensagem=" ".join(x for x in (motivo,motivo_saida) if x)))
         linhas.append(dict(grandeza=GRANDEZA,tipo_analise="COMPARACAO_NEWAVE_COBRE",
-            referencia_lado_calculado="Potência nominal das máquinas em operação — entradas NEWAVE",
+            referencia_lado_calculado="Potência disponível das máquinas em operação — entradas NEWAVE com TEIF/IP",
             hydro_id=hid,codigo_usina=r.codigo_usina,nome_usina_newave=r.nome_usina_newave,
             stage_id=sid,data=r.data,periodo=r.periodo,pos_estudo=r.pos_estudo,
             valor_newave=r.valor_newave,base_newave=r.base_newave,temporal_newave=r.temporal_newave,

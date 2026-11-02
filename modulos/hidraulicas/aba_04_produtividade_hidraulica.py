@@ -6,7 +6,8 @@ Valores numéricos são classificados pela tolerância escolhida na interface.
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, html_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 from app_unificada.filtros import intervalo_estagios, filtrar_estagios
 import hashlib
 import io
@@ -687,76 +688,8 @@ def filtrar_tabela(df: pd.DataFrame, texto: str = "", configuracoes: tuple[int, 
 
 
 def gerar_relatorio_metodologia_html() -> bytes:
-    """Relatório autocontido sobre fontes, fallback e critério numérico."""
-    html = """<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Metodologia — validação de produtividade NEWAVE × Novo Modelo</title>
-<style>
-body{font-family:Arial,sans-serif;max-width:980px;margin:32px auto;padding:0 24px;color:#172033;line-height:1.6}
-h1,h2{color:#075985}h1{border-bottom:3px solid #38bdf8;padding-bottom:12px}
-code,pre{background:#f1f5f9;padding:3px 5px}pre{padding:16px;white-space:pre-wrap}
-table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border:1px solid #cbd5e1;padding:10px;text-align:left}
-th{background:#e0f2fe}.nota{background:#ecfeff;padding:16px;border-left:4px solid #0891b2}
-@media print{body{max-width:none;margin:0}}
-</style></head><body>
-<h1>Validação de produtividade NEWAVE × Novo Modelo</h1>
-<p class="nota">Toda grandeza numérica é validada pela tolerância configurada. Diferença absoluta
-maior que a tolerância é Divergente; diferença menor ou igual é Coincidente.</p>
-<h2>1. Valor de referência NEWAVE</h2>
-<p>O próprio pmo.dat define: <strong>PDTMED - PROD. ASSOCIADA A ALTURA CORRESPONDENTE A 65% DO V.U.</strong></p>
-<h3>Disponibilidade de PDTMED e representação a fio d’água</h3>
-<p>No <code>pmo.dat</code>, a disponibilidade de PDTMED depende da forma de representação hidráulica
-da usina no NEWAVE. Para usinas com reservatório e variação relevante de armazenamento, o modelo
-calcula produtividades associadas a diferentes níveis, incluindo PDTMED, correspondente à altura
-de queda associada a 65% do volume útil.</p>
-<p>Para usinas representadas a fio d’água, com <code>VMIN = VMAX = VREF</code>, não há uma faixa
-de armazenamento útil para definir essa referência intermediária da mesma forma. Nessa representação,
-é utilizada uma produtividade equivalente representativa da usina, disponibilizada como PRODT.</p>
-<h3>Seleção da grandeza na comparação</h3>
-<p>Dentro de cada <code>CONFIGURACAO</code> da seção <code>***PRODUTIBILIDADE***</code>,
-a prioridade é a coluna PDTMED da tabela <code>USINA PRODTM PDTMIN PDTMED PDTMAX</code>.
-Se uma usina não aparece nessa tabela, a aba usa seu PRODT da tabela <code>USINA PRODT</code>
-da mesma configuração. PDTMED igual a zero é um valor existente e não aciona o fallback.</p>
-<pre>se existe PDTMED(usina, configuração): usar PDTMED
-senão: usar PRODT(usina, configuração)</pre>
-<p>A coluna “origem_valor_newave” registra PDTMED ou PRODT em cada comparação.</p>
-<h2>2. Produtividade equivalente no Novo Modelo</h2>
-<p>A fonte é <code>equivalent_productivity_mw_per_m3s</code> de
-<code>hydro_energy_productivity.parquet</code>. A chave técnica é <code>hydro_id + stage_id</code>.</p>
-<h2>3. Fontes e associação das usinas</h2>
-<table><tr><th>Arquivo</th><th>Uso</th></tr>
-<tr><td>pmo.dat</td><td>Cadastro hidráulico e tabelas PDTMED/PRODT por configuração.</td></tr>
-<tr><td>hydros.json</td><td>Identificação do hydro_id pelo nome cadastral único no Novo Modelo.</td></tr>
-<tr><td>hydro_energy_productivity.parquet</td><td>Produtividade por hydro_id e stage_id.</td></tr></table>
-<ol><li>Decodificar o pmo.dat uma única vez e ler cadastro, PDTMED e PRODT.</li>
-<li>Selecionar PDTMED ou o fallback PRODT por usina/configuração, preservando a linha de origem.</li>
-<li>Normalizar caixa e espaços do nome para localizar o registro no mesmo pmo.dat e obter o código NEWAVE.</li>
-<li>Aplicar os status EX, EE e NE e excluir as fictícias estruturais segundo a regra da Aba 1.</li>
-<li>Associar a usina ao hydro_id quando seu nome normalizado é único no pmo.dat e no hydros.json. A posição das linhas
-e o código NEWAVE não determinam o hydro_id.</li></ol>
-<h2>4. Configuração e estágio</h2>
-<pre>stage_id 0 = mês/ano inicial do estudo indicado no cabeçalho do pmo.dat</pre>
-<p>A aba recorta o calendário no mês inicial do estudo e associa cada configuração aos estágios mensais em que
-ela vigora. Configurações repetidas são aplicadas a todos os meses correspondentes; regressões, saltos ou meses
-iniciais ausentes são informados como inconsistência do calendário.</p>
-<h2>5. Valor específico e padrão</h2>
-<ol><li>Procurar a chave exata <code>hydro_id + stage_id</code>.</li>
-<li>Na ausência dela, utilizar uma única linha de <code>hydro_id + stage_id nulo</code>.</li>
-<li>Registrar a origem como “Específico por estágio” ou “Padrão para todos os estágios”.</li></ol>
-<p>Um padrão pode ser reutilizado em vários estágios. Um valor específico tem precedência sobre o padrão.</p>
-<h2>6. Diferenças e resultados</h2>
-<pre>diferença assinada = Novo Modelo − NEWAVE
-diferença absoluta = |Novo Modelo − NEWAVE|
-diferença percentual = 100 × (Novo Modelo − NEWAVE) / |NEWAVE|</pre>
-<pre>diferença absoluta ≤ tolerância: Coincidente
-diferença absoluta &gt; tolerância: Divergente</pre>
-<p>Se o valor NEWAVE for zero, o percentual fica vazio. A divergência numérica reprova a validação.</p>
-<table><tr><th>Resultado</th><th>Interpretação</th></tr>
-<tr><td>Coincidente</td><td>Diferença absoluta menor ou igual à tolerância.</td></tr>
-<tr><td>Divergente</td><td>Diferença absoluta maior que a tolerância.</td></tr>
-<tr><td>Não comparável — exclusão justificada</td><td>Usina excluída pela regra da Aba 1; não é erro de conversão.</td></tr></table>
-</body></html>"""
-    return html.encode("utf-8")
+    """Fontes, cálculos, unidades e prioridade dos valores comparados."""
+    return html_metodologia("Produtividade de geração", texto_metodologia("hidraulicas.pdtmed"))
 
 
 def _mostrar_comparacao_pmo() -> None:
@@ -764,15 +697,9 @@ def _mostrar_comparacao_pmo() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Validação da produtividade NEWAVE × Novo Modelo")
-    st.write(
-        "A referência NEWAVE é a PDTMED do pmo.dat. Quando uma usina não "
-        "possui PDTMED na configuração, a validação usa o PRODT da mesma usina "
-        "e configuração. O valor é comparado, por código NEWAVE, hydro_id e "
-        "estágio, com equivalent_productivity_mw_per_m3s do parquet. A coluna "
-        "de origem informa se foi usado PDTMED ou PRODT."
-    )
+    st.write(texto_metodologia("hidraulicas.pdtmed").split("\n\n")[0])
     widget(st.download_button, 
-        "Baixar relatório completo da metodologia",
+        "Baixar metodologia",
         data=gerar_relatorio_metodologia_html(),
         file_name="metodologia_aba_04_produtividade.html",
         mime="text/html",
@@ -789,11 +716,8 @@ def _mostrar_comparacao_pmo() -> None:
         arquivo_hydros = entrada_compartilhada('system/hydros.json')
 
     with st.expander("Tolerâncias da comparação", expanded=False):
-        st.write(
-            "Uma diferença absoluta menor ou igual à tolerância é considerada coincidente."
-        )
         tolerancia = widget(st.number_input, 
-            "Produtividade — MW/(m³/s)", min_value=0.0, value=0.0001,
+            "Produtividade — MW/(m³/s)", min_value=0.0, value=padrao('aba04_pdtmed_tolerancia'),
             step=0.0001, format="%.10f", key="aba04_pdtmed_tolerancia",
         )
 

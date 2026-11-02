@@ -1,7 +1,8 @@
 """Validação independente do modelo de produção e da janela volumétrica FPHA."""
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import io
 import json
@@ -553,9 +554,7 @@ def _assinatura(conteudos, tol):
 def mostrar_aba():
     from app_unificada.apresentacao import st
     st.subheader("FPHA e janela de ajuste")
-    st.write("Esta aba verifica quais usinas utilizam FPHA, compara os volumes mínimo e máximo "
-            "da janela de ajuste e confere o modelo de produção efetivo em cada período. "
-            "Não é necessário executar outra aba.")
+    mostrar_metodologia(st, "hidraulicas.fpha")
     c1, c2 = st.columns(2)
     with c1:
         fpha = entrada_compartilhada('fpha_eco.csv')
@@ -566,12 +565,8 @@ def mostrar_aba():
         hydros = entrada_compartilhada('system/hydros.json')
         stages = entrada_compartilhada('stages.json')
     with st.expander("Critérios e tolerâncias", expanded=False):
-        tol = widget(st.number_input, "Tolerância absoluta da janela (hm³)", min_value=0.0, value=0.05,
+        tol = widget(st.number_input, "Tolerância absoluta da janela (hm³)", min_value=0.0, value=padrao('aba8_tol'),
                               format="%.8f", key="aba8_tol")
-        st.write("O relatório de referência imprime uma casa decimal: 0,05 hm³ é metade dessa resolução. "
-                   "A comparação usa os valores completos, sem arredondar, e aceita tolerância zero.")
-        st.write("A janela com VMIN = VMAX continua válida para FPHA. "
-                    "Para usinas com produtibilidade constante, a comparação da janela não se aplica.")
     uploads = [fpha, modelos, hydros, pmo, dger, stages]
     conteudos = [u.getvalue() for u in uploads] if all(u is not None for u in uploads) else None
     if widget(st.button, "Executar validação", type="primary", key="aba8_executar"):

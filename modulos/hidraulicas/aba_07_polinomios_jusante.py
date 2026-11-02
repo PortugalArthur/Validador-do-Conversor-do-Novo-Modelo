@@ -1,7 +1,8 @@
 """Comparação independente POLINJUS × tailrace_curves, sem cálculos hidráulicos."""
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import csv
 import hashlib
 import io
@@ -452,12 +453,7 @@ def _assinatura(conteudos, tolerancia):
 def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
     st.subheader("Polinômios de jusante")
-    st.write("Esta aba compara os segmentos dos polinômios de jusante declarados no "
-            "polinjus.csv do NEWAVE com os valores convertidos para o "
-            "tailrace_curves.parquet do Novo Modelo. HIDR.DAT e hydros.json "
-            "são usados apenas para identificar as usinas por nome exato. O pmo.dat "
-            "define o mesmo universo da Aba 1: usinas EX, EE e NE, excluídas as fictícias "
-            "pela regra estrutural. Não é necessário executar a Aba 1.")
+    mostrar_metodologia(st, "hidraulicas.jusante")
     colunas = st.columns(2)
     with colunas[0]:
         polinjus = entrada_compartilhada('polinjus.csv')
@@ -467,10 +463,8 @@ def mostrar_aba() -> None:
         tailrace = entrada_compartilhada('system/tailrace_curves.parquet')
         hydros = entrada_compartilhada('system/hydros.json')
     with st.expander("Tolerância", expanded=False):
-        tol = widget(st.number_input, "Tolerância absoluta", min_value=0.0, value=1e-6,
+        tol = widget(st.number_input, "Tolerância absoluta", min_value=0.0, value=padrao('aba7_tolerancia'),
                               format="%.12f", key="aba7_tolerancia")
-        st.write("Coincidente quando |NEWAVE − Novo Modelo| ≤ tolerância, sem arredondar. "
-                   "Zero exige igualdade exata. A tolerância vale para cada campo numérico.")
     uploads = (polinjus, tailrace, hidr, hydros, pmo)
     conteudos = [u.getvalue() for u in uploads] if all(u is not None for u in uploads) else None
     if widget(st.button, "Executar validação", type="primary", key="aba7_executar"):

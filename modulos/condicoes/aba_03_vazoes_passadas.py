@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import json
 import math
@@ -621,35 +622,10 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Vazões passadas — VAZPAST.DAT × recent_observations")
-    st.markdown(
-        "Esta aba verifica se as vazões naturais mensais por posto do "
-        "`VAZPAST.DAT` foram convertidas corretamente em vazões incrementais "
-        "por `hydro_id` no campo `recent_observations` do "
-        "`initial_conditions.json`."
-    )
+    st.write(texto_metodologia('condicoes.passadas').split("\n\n")[0])
 
     with st.expander("Como a comparação é executada"):
-        st.markdown(
-            """
-O `VAZPAST.DAT` mantém as colunas no calendário de janeiro a dezembro. O
-`MESPLAN` e o `ANOPLAN` determinam o ano e o LAG de cada coluna: o mês
-imediatamente anterior ao início do estudo é o **LAG 1**.
-
-Cada linha é identificada pelo **posto**, não pelo código da usina. O `pmo.dat`
-relaciona usina e posto; o `hydros.json` fornece o `hydro_id` e a cascata. Para
-cada usina e mês, calcula-se:
-
-```text
-vazão incremental esperada = vazão natural no posto da usina
-                           − Σ vazões naturais nos postos das usinas
-                               imediatamente a montante
-```
-
-A vazão incremental esperada é comparada diretamente com `value_m3s` na mesma
-janela `start_date`/`end_date`. Valores incrementais negativos são aceitos: eles
-podem representar um trecho com perda de água e não constituem erro por si só.
-            """
-        )
+        mostrar_metodologia(st, 'condicoes.passadas')
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -664,7 +640,7 @@ podem representar um trecho com perda de água e não constituem erro por si só
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta (m³/s)",
         min_value=0.0,
-        value=0.01,
+        value=padrao('aba03_tolerancia'),
         step=0.01,
         format="%.6f",
         help="Maior diferença absoluta aceita entre a vazão incremental calculada e o Novo Modelo.",

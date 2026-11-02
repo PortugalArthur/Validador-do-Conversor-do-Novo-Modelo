@@ -7,7 +7,8 @@ generic_constraint_bounds.parquet.
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import json
 import math
 import re
@@ -822,40 +823,9 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Restrições elétricas")
-    st.markdown(
-        """
-        Compara as restrições elétricas efetivamente apresentadas pelo NEWAVE no
-        `pmo.dat` com as expressões e os limites do deck Novo Modelo convertido.
-        """
-    )
+    st.write(texto_metodologia('intercambios.eletricas').split("\n\n")[0])
     with st.expander("Metodologia"):
-        st.markdown(
-            """
-            O PMO é usado como referência porque registra o resultado da leitura
-            feita pelo próprio NEWAVE. A seção **RESTRIÇÕES ELÉTRICAS ESPECIAIS**
-            fornece fórmulas, coeficientes, períodos, patamares e limites em MW.
-            A seção **DADOS RESTRIÇÃO ELÉTRICA** fornece os limites posteriores
-            associados aos conjuntos do `RE.DAT`.
-
-            As expressões são relacionadas pelo nome `RE_<código>`, sem depender
-            do `constraint_id`. Usinas são mapeadas por `hydros.json` e
-            intercâmbios por `lines.json`. Patamar 1–3 corresponde ao `block_id`
-            0–2. Limites de magnitude infinita no PMO representam ausência de
-            limite e não geram registros esperados.
-
-            A composição das expressões é conferida por variável e entidade.
-            Os coeficientes usam tolerância absoluta fixa de **0,005**, separada
-            da tolerância em MW escolhida para os limites. Assim, coeficientes
-            diferentes podem ser considerados coincidentes quando sua diferença
-            absoluta não supera 0,005; o ajuste dos limites em MW não muda esse
-            critério.
-
-            A comparação não completa meses vazios. Se o Novo Modelo apresentar um
-            limite em uma data e patamar sem limite no PMO, o resultado será
-            **LIMITE_ADICIONAL_COBRE**, independentemente do valor. Essa regra
-            identifica prolongamentos além da vigência exibida pelo NEWAVE.
-            """
-        )
+        mostrar_metodologia(st, 'intercambios.eletricas')
 
     c1, c2 = st.columns(2)
     pmo_file = entrada_compartilhada('pmo.dat')
@@ -867,7 +837,7 @@ def mostrar_aba() -> None:
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta dos limites (MW)",
         min_value=0.0,
-        value=0.5,
+        value=padrao('aba3_tolerancia'),
         step=0.1,
         format="%.6f",
         key="aba3_tolerancia",

@@ -1,15 +1,17 @@
 """Três subabas por grandeza, com consultas independentes e execução manual."""
+from app_unificada.metodologias import mostrar_metodologia
 from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 from app_unificada.apresentacao import st
 
-from app_unificada.integracao import escopo, estado, widget, resultado_sob_demanda
+from app_unificada.integracao import escopo, estado, widget, resultado_sob_demanda, padrao
 from app_unificada.filtros import intervalo_estagios, filtrar_estagios
 from . import validador_CB_NW as legado
 from .comparador import GRANDEZAS, COLUNAS_TELA, APROVADO, REPROVADO, validar, matriz, csv, excel
 from .fontes_clast import FONTES_NEWAVE, carregar_custo, carregar_referencia, ler_clast, ler_horizonte
+from . import fontes_geracao_maxima as maxima
 
 
 FONTES_MODELO = ("system/thermals.json", "constraints/thermal_bounds.parquet", "stages.json")
@@ -17,7 +19,7 @@ FONTES_MODELO = ("system/thermals.json", "constraints/thermal_bounds.parquet", "
 
 def revisao():
     h = sha256()
-    for nome in ("interface.py", "comparador.py", "pos_estudo.py", "validador_CB_NW.py", "fontes_clast.py"):
+    for nome in ("interface.py", "comparador.py", "pos_estudo.py", "validador_CB_NW.py", "fontes_clast.py", "fontes_geracao_maxima.py"):
         h.update(Path(__file__).with_name(nome).read_bytes())
     return h.hexdigest()
 
@@ -45,27 +47,21 @@ def renderizar(caso):
 def mostrar_grandeza(caso, grandeza):
     spec = GRANDEZAS[grandeza]
     st.subheader(spec.titulo)
-    if grandeza == "custo":
-        st.write("No estudo, o custo de referência vem do CLAST.DAT do ZIP NEWAVE já enviado, "
-                 "considerando o valor anual e as modificações vigentes. No pós-estudo, usamos o custo "
-                 "de dezembro do último ano de estudo, reconstruído dessa mesma fonte. "
-                 "Não é necessário outro envio. Os valores do Novo Modelo não são alterados.")
-    else:
-        st.write("No estudo, comparamos com os valores mensais do PMO. No pós-estudo, todos os estágios "
-                 "são comparados com dezembro do último ano do PMO, usando a tolerância desta grandeza. "
-                 "Os valores do Novo Modelo não são alterados.")
+    mostrar_metodologia(st, "termicas." + grandeza)
     codigo = revisao()
     if estado.get("revisao_termicas") != codigo:
         estado.pop("__resultado_manual.grandeza", None)
         estado.pop("excel_preparado", None)
         estado["revisao_termicas"] = codigo
+    padrao_tolerancia = padrao("termicas_maxima_tolerancia" if grandeza == "maxima" else "termicas_tolerancia")
     antiga = st.session_state.get(
-        f"parametro.modulo.{caso.assinatura}.termicas.comparacao.comparacao_tolerancia", 0.0)
+        f"parametro.modulo.{caso.assinatura}.termicas.comparacao.comparacao_tolerancia", padrao_tolerancia)
     tolerancia = widget(st.number_input, f"Tolerância absoluta ({spec.unidade})", min_value=0.0,
-                        value=float(antiga), format="%.12g", key="tolerancia",
-                        help="Erro absoluto menor ou igual à tolerância aprova. O valor inicial é zero.")
-    fontes_newave = FONTES_NEWAVE if grandeza == "custo" else ("pmo.dat",)
+                        value=float(antiga), format="%.12g", key="tolerancia")
+    fontes_newave = FONTES_NEWAVE if grandeza == "custo" else (() if grandeza == "maxima" else ("pmo.dat",))
     faltas = [caso.motivo(p) for p in (*fontes_newave, *FONTES_MODELO) if caso.obter(p) is None]
+    if grandeza == "maxima":
+        faltas += maxima.faltantes(caso)
     if faltas:
         st.warning("Comparação indisponível. As consultas de fontes disponíveis continuam abaixo.")
         for motivo in faltas:
@@ -75,7 +71,12 @@ def mostrar_grandeza(caso, grandeza):
         estado.pop("excel_preparado", None)
         try:
             with st.spinner("Comparando o estudo e verificando o pós-estudo térmico..."):
-                dados = carregar_custo(caso) if grandeza == "custo" else legado._render_carregar_termicas(caso, True, True)
+                if grandeza == "custo":
+                    dados = carregar_custo(caso)
+                elif grandeza == "maxima":
+                    dados = maxima.carregar_maxima(caso)
+                else:
+                    dados = legado._render_carregar_termicas(caso, True, True)
                 resultado = validar(dados, grandeza, tolerancia)
             return {"dados": dados, "resultado": resultado}
         except Exception as erro:
@@ -133,6 +134,9 @@ def mostrar_resultado(resultado, dados):
     if resultado.fonte_referencia == "CLAST.DAT":
         st.write("Referência do pós-estudo: custo de dezembro/" + str(resultado.dezembro.year) +
                  " reconstruído do CLAST.DAT. Diferença = referência − Novo Modelo.")
+    elif resultado.fonte_referencia == maxima.FONTE:
+        st.write("Referência calculada das entradas NEWAVE, em MW. No pós-estudo, repete dezembro/" +
+                 str(resultado.dezembro.year) + ". Diferença = referência − Novo Modelo.")
     else:
         st.write("Referência do pós-estudo: dezembro/" + str(resultado.dezembro.year) +
                  " do PMO. Não há valor PMO impresso para cada estágio pós-estudo. "
@@ -170,6 +174,8 @@ def mostrar_resultado(resultado, dados):
             st.dataframe(pd.DataFrame(dados["proveniencia"]), hide_index=True, width="stretch")
         widget(st.download_button, "Baixar inconsistências em CSV", data=csv(resultado.inconsistencias),
                file_name=f"termicas_{resultado.grandeza}_inconsistencias.csv", mime="text/csv", key="csv_erros")
+    if resultado.fonte_referencia == maxima.FONTE:
+        conferencia_maxima(resultado, recorte)
     # Excel é preparado apenas por solicitação, evitando reconstruir planilhas em cada filtro.
     assinatura = sha256(pd.util.hash_pandas_object(recorte, index=True).values.tobytes()).hexdigest()
     if widget(st.button, "Preparar exportação Excel", key="preparar_excel"):
@@ -185,8 +191,15 @@ def mostrar_resultado(resultado, dados):
 def consultas(caso, grandeza, dados_completos):
     """Leitura parcial continua acessível quando falta a outra fonte da comparação."""
     spec = GRANDEZAS[grandeza]
-    for fonte, titulo in (("novo", "Dados do Novo Modelo e cadastro"),
-                          ("clast" if grandeza == "custo" else "pmo", "Dados do NEWAVE")):
+    fontes = [("novo", "Dados do Novo Modelo e cadastro"),
+              ("clast" if grandeza == "custo" else "pmo", "Dados do NEWAVE")]
+    if grandeza == "maxima":
+        fontes = [("novo", "Dados do Novo Modelo e cadastro"),
+                  ("entradas", "Dados do NEWAVE — referência calculada")]
+    for fonte, titulo in fontes:
+        if fonte == "entradas":
+            consulta_maxima(caso, dados_completos)
+            continue
         if fonte == "clast":
             consulta_clast(caso, dados_completos)
             continue
@@ -211,6 +224,9 @@ def consultas(caso, grandeza, dados_completos):
                 tabela = dados["df_cobre"].copy()
                 nomes = sorted(tabela.Usina.dropna().unique())
             else:
+                if "df_pmo" not in dados:
+                    st.write("pmo.dat não disponível nesta execução. Use Carregar consulta para tentar novamente.")
+                    continue
                 tabela = dados["df_pmo"].loc[dados["df_pmo"]["Variável"].eq(spec.pmo)].copy()
                 nomes = sorted(tabela.Usina.dropna().unique())
             usinas = widget(st.multiselect, "Usina", nomes, key="usinas")
@@ -251,6 +267,55 @@ def consultas(caso, grandeza, dados_completos):
                 st.dataframe(legado.criar_matriz_comparacao(consulta_matriz, "Valor"), hide_index=True, width="stretch")
             widget(st.download_button, "Baixar dados da consulta em CSV", data=csv(tabela),
                    file_name=f"termicas_{grandeza}_consulta_{fonte}.csv", mime="text/csv", key="csv")
+
+
+def conferencia_maxima(resultado, recorte):
+    with st.expander("Comparação auxiliar — entradas NEWAVE × Novo Modelo"):
+        st.write("Utiliza os mesmos valores, estágios, tolerância e resultados da comparação principal: "
+                 "referência calculada das entradas NEWAVE × valor original do Novo Modelo.")
+        st.dataframe(recorte, hide_index=True, width="stretch")
+        widget(st.download_button, "Baixar comparação auxiliar completa em CSV", data=csv(resultado.tabela),
+               file_name="termicas_maxima_auxiliar_completa.csv", mime="text/csv", key="aux_completa")
+        widget(st.download_button, "Baixar recorte da comparação auxiliar em CSV", data=csv(recorte),
+               file_name="termicas_maxima_auxiliar_recorte.csv", mime="text/csv", key="aux_recorte")
+
+def consulta_maxima(caso, dados_completos):
+    with st.expander("Dados do NEWAVE — referência calculada"), escopo(caso, "termicas", "maxima_consulta_entradas"):
+        codigo = revisao()
+        if estado.get("revisao_consulta") != codigo:
+            estado.pop("consulta", None)
+            estado["revisao_consulta"] = codigo
+        faltas = maxima.faltantes(caso)
+        for motivo in faltas:
+            st.write(motivo)
+        if widget(st.button, "Carregar consulta", key="carregar", disabled=bool(faltas)):
+            estado.pop("consulta", None)
+            try:
+                estado["consulta"] = maxima.carregar_referencia(caso)
+            except Exception as erro:
+                st.error(f"Não foi possível reconstruir a referência NEWAVE: {erro}")
+        dados = dados_completos if dados_completos is not None else estado.get("consulta")
+        if dados is None:
+            st.write("Carregue a consulta para ver as entradas e a referência calculada, sem executar a comparação.")
+            return
+        tabela = dados["df_referencia"].copy()
+        tabela["Período"] = tabela.Data.dt.strftime("%Y-%m")
+        usinas = widget(st.multiselect, "Usina", sorted(tabela.Usina.unique()), key="usinas")
+        ano = widget(st.selectbox, "Ano", ["Todos", *sorted(tabela.Data.dt.year.unique())], key="ano")
+        periodo = widget(st.selectbox, "Mês", ["Todos", *sorted(tabela["Período"].unique())], key="mes")
+        if usinas:
+            tabela = tabela[tabela.Usina.isin(usinas)]
+        if ano != "Todos":
+            tabela = tabela[tabela.Data.dt.year.eq(ano)]
+        if periodo != "Todos":
+            tabela = tabela[tabela["Período"].eq(periodo)]
+        st.dataframe(tabela, hide_index=True, width="stretch")
+        widget(st.download_button, "Baixar referência NEWAVE em CSV", data=csv(tabela),
+               file_name="termicas_maxima_referencia_newave.csv", mime="text/csv", key="referencia_csv")
+        for nome, chave in (("term.dat", "df_term"), ("conft.dat", "df_conft"),
+                            ("expt.dat", "df_expt"), ("manutt.dat", "df_manutt")):
+            st.write(nome)
+            st.dataframe(dados[chave], hide_index=True, width="stretch")
 
 
 def consulta_clast(caso, dados_completos):

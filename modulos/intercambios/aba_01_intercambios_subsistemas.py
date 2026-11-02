@@ -10,7 +10,8 @@ mensais reconstruídos do último ano de estudo do próprio Novo Modelo.
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import json
 import math
 import re
@@ -702,36 +703,9 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Intercâmbios entre subsistemas")
-    st.markdown(
-        """
-        Compara as capacidades finais impressas no bloco
-        **CAPACIDADES DE INTERCAMBIO ENTRE OS SUBSISTEMAS (MWmedio)** do
-        `pmo.dat` com os limites efetivos do Novo Modelo, nos dois sentidos e por
-        patamar.
-
-        **Rastreamento:** sistema PMO → `bus_id` → `line_id` →
-        `direct_mw`/`reverse_mw`.
-        """
-    )
+    st.write(texto_metodologia('intercambios.linhas').split("\n\n")[0])
     with st.expander("Metodologia e diferenças esperadas"):
-        st.markdown(
-            """
-            - `buses.json` comprova o de-para dos subsistemas.
-            - `lines.json` identifica o par de barras e a orientação da linha.
-            - `line_bounds.parquet` fornece o limite por estágio e bloco.
-            - O limite específico do patamar tem prioridade. Na ausência desse
-              registro, usa-se o limite com `block_id` nulo da mesma linha e
-              do mesmo estágio para os patamares sem declaração específica.
-            - Ausências de linha, limite ou valor são contabilizadas como
-              não comparadas, sem preenchimento com zero ou com outro estágio.
-            - O PMO imprime números inteiros, enquanto o Novo Modelo preserva casas
-              decimais. A tolerância padrão de 0,5 MW representa apenas esse
-              arredondamento de impressão.
-            - No pós-estudo, verifica-se a consistência com o último ano do próprio
-              Novo Modelo: base de dezembro e fatores mensais por patamar.
-              Referências insuficientes são apontadas como não comparadas.
-            """
-        )
+        mostrar_metodologia(st, 'intercambios.linhas')
 
     c1, c2 = st.columns(2)
     pmo_file = entrada_compartilhada('pmo.dat')
@@ -742,9 +716,10 @@ def mostrar_aba() -> None:
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta (MW)",
         min_value=0.0,
-        value=0.5,
+        value=padrao('aba1_tolerancia'),
         step=0.1,
         format="%.6f",
+        key="aba1_tolerancia",
         help="O PMO deste deck imprime capacidades sem casas decimais.",
     )
 

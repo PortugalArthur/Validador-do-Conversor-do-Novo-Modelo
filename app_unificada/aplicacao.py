@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 from html import escape
 from app_unificada.apresentacao import st
-from .arquivos import Caso, COMPLEMENTOS, ErroEntrada, Arquivo
+from .arquivos import Caso, COMPLEMENTOS, ErroEntrada, Arquivo, atualizar_resolucao
 from .catalogo import FERRAMENTAS, POR_ID, disponibilidade, papeis_utilizados
 from .integracao import escopo
 from .visualizador import renderizar as visualizar_parquet
@@ -87,10 +87,17 @@ def limpar():
         if chave.startswith(("modulo.", "widget.", "parametro.", "abas.", "entrada.", "selecao.")):
             del st.session_state[chave]
     st.session_state.pop("consulta_csv", None)
+    st.session_state.pop("lote_validacoes", None)
     st.session_state["navegacao"] = "Entrada de dados e menu"
 
 
 def entrada():
+    # Atualiza a leitura de casos preparados antes de uma mudança no catálogo,
+    # inclusive quando a aba de entrada está oculta durante a navegação.
+    ativo_anterior = st.session_state.get("caso")
+    ativo_atual = atualizar_resolucao(ativo_anterior)
+    if ativo_atual is not ativo_anterior:
+        st.session_state["caso"] = ativo_atual
     st.subheader("Entrada de dados")
     st.write("Envie os dois decks em ZIP e o pmo.dat separado. Os mesmos arquivos serão utilizados por todas as ferramentas.")
     colunas = st.columns(3)
@@ -115,7 +122,10 @@ def entrada():
                     novo.obter(papel)
             antigo = st.session_state.get("caso")
             if antigo and antigo.assinatura == novo.assinatura:
-                novo.fechar()
+                # Os bytes são os mesmos, mas a leitura recém-preparada pode
+                # reconhecer novos papéis ou recuperar uma busca negativa antiga.
+                novo._temporario, antigo._temporario = antigo._temporario, None
+                st.session_state["caso"] = novo
                 st.success("Os dados já estão preparados. O caso e seus resultados foram mantidos.")
             else:
                 if antigo:
@@ -124,6 +134,7 @@ def entrada():
                     if chave.startswith(("modulo.", "widget.", "parametro.", "abas.", "selecao.")):
                         del st.session_state[chave]
                 st.session_state["caso"] = novo
+                st.session_state.pop("lote_validacoes", None)
                 st.session_state.pop("consulta_csv", None)
                 st.success("Dados preparados. Escolha uma ferramenta no menu abaixo.")
         except Exception as exc:
@@ -131,16 +142,23 @@ def entrada():
     caso = st.session_state.get("caso")
     if caso is None:
         st.info("Envie as três entradas principais e clique em Preparar dados para liberar as ferramentas.")
+        from .validacao_global import mostrar_resumo
+        mostrar_resumo(None)
         menu(None)
         return
     st.caption(f"Caso ativo: {caso.assinatura[:12]} · NEWAVE: {caso.newave.nome} · Novo Modelo: {caso.cobre.nome} · PMO separado: {caso.pmo.nome}")
     extras_enviados = sorted((x.name, x.getvalue()) for x in extras or ())
     extras_ativos = sorted((x.nome, x.conteudo) for x in caso.extras.values())
-    if (newave is not None and newave.getvalue() != caso.newave.conteudo) or (cobre is not None and cobre.getvalue() != caso.cobre.conteudo) or (pmo is not None and pmo.getvalue() != caso.pmo.conteudo) or extras_enviados != extras_ativos:
+    entradas_pendentes = ((newave is not None and newave.getvalue() != caso.newave.conteudo)
+        or (cobre is not None and cobre.getvalue() != caso.cobre.conteudo)
+        or (pmo is not None and pmo.getvalue() != caso.pmo.conteudo) or extras_enviados != extras_ativos)
+    if entradas_pendentes:
         st.warning("Há uploads diferentes do caso ativo. Clique em Preparar dados para ativá-los.")
     with st.expander("Arquivos utilizados e suas origens"):
         st.dataframe(caso.proveniencia(papeis_utilizados() | set(COMPLEMENTOS)), hide_index=True, width="stretch")
     st.button("Limpar caso e carregar outro", on_click=limpar, key="limpar")
+    from .validacao_global import mostrar_resumo
+    mostrar_resumo(caso, entradas_pendentes=entradas_pendentes)
     menu(caso)
 
 

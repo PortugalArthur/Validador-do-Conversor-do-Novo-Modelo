@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import json
 import math
@@ -424,32 +425,10 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Volume inicial dos reservatórios")
-    st.markdown(
-        "Esta aba verifica se o volume inicial convertido para o Novo Modelo corresponde "
-        "ao percentual de armazenamento útil declarado pelo NEWAVE. O `pmo.dat` "
-        "fornece o percentual, o `hydros.json` identifica a usina e seus volumes "
-        "mínimo e máximo, e o `initial_conditions.json` fornece o volume total "
-        "gravado pelo Novo Modelo."
-    )
+    st.write(texto_metodologia('condicoes.volume').split("\n\n")[0])
 
     with st.expander("Como a comparação é executada"):
-        st.markdown(
-            """
-Para cada usina real da seção **VOLUME ARMAZENADO INICIAL**:
-
-```text
-volume útil total = volume máximo − volume mínimo
-volume total esperado = volume mínimo + (percentual NEWAVE / 100) × volume útil total
-diferença absoluta = |volume total Novo Modelo − volume total esperado|
-```
-
-O resultado é **CONFORME** quando a diferença absoluta é menor ou igual à
-tolerância escolhida. O `V.INIC(Hm3)` do PMO é exibido como rastreabilidade,
-mas não determina o resultado porque é impresso com apenas uma casa decimal.
-Usinas fictícias são excluídas e reservatórios presentes em `filling_storage`
-são identificados separadamente como estando em enchimento.
-            """
-        )
+        mostrar_metodologia(st, 'condicoes.volume')
 
     coluna_pmo, coluna_initial, coluna_hydros = st.columns(3)
     with coluna_pmo:
@@ -462,7 +441,7 @@ são identificados separadamente como estando em enchimento.
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta (hm³)",
         min_value=0.0,
-        value=0.01,
+        value=padrao('aba01_volume_tolerancia'),
         step=0.01,
         format="%.6f",
         help=(

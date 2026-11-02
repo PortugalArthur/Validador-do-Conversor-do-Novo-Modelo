@@ -18,6 +18,7 @@ COMPLEMENTOS = (
     "DSVAGUA.DAT", "VOLREF_SAZ.DAT", "VAZPAST.DAT", "VAZOES.DAT", "POSTOS.DAT",
     "SISTEMA.DAT", "C_ADIC.DAT", "PATAMAR.DAT", "polinjus.csv", "fpha_eco.csv",
     "CONFT.DAT", "CLAST.DAT", "AGRINT.DAT", "PENALID.DAT", "CURVA.DAT", "REE.DAT",
+    "TERM.DAT", "EXPT.DAT", "MANUTT.DAT",
 )
 ALIASES = {"VOLREF_SAZ.DAT": ("VOLREFSAZ.DAT",)}
 ROTULOS_ARQUIVOS = {
@@ -30,6 +31,9 @@ ROTULOS_ARQUIVOS = {
     "ARQUIVO C/TEND. HIDROLOGICA": "VAZPAST.DAT",
     "CONFIGURACAO TERMICA": "CONFT.DAT", "ARQUIVO AGRUPAMENTO LIVRE": "AGRINT.DAT",
     "DADOS DAS CLASSES TERMICAS": "CLAST.DAT",
+    "DADOS DAS USINAS TERMICAS": "TERM.DAT",
+    "ARQUIVO DE EXPANSAO TERMICA": "EXPT.DAT",
+    "ARQUIVO DE MANUT.PROG. UTE'S": "MANUTT.DAT",
     "ARQUIVO P/PENALID. POR DESV.": "PENALID.DAT",
     "ARQUIVO C.GUIA / PENAL.VMINT": "CURVA.DAT",
     "DADOS DOS RESER.EQ.ENERGIA": "REE.DAT",
@@ -38,6 +42,12 @@ ROTULOS_ARQUIVOS = {
 
 class ErroEntrada(ValueError):
     pass
+
+
+def revisao_resolucao():
+    """Identifica o catálogo de leitura, independentemente dos bytes do caso."""
+    regras = (COMPLEMENTOS, ALIASES, ROTULOS_ARQUIVOS)
+    return sha256(json.dumps(regras, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -117,6 +127,7 @@ class Caso:
     resolvidos: dict[str, Arquivo | None] = field(default_factory=dict)
     erros: dict[str, str] = field(default_factory=dict)
     _temporario: TemporaryDirectory | None = field(default=None, repr=False)
+    _revisao_resolucao: str = field(default_factory=revisao_resolucao, init=False, repr=False)
 
     @classmethod
     def preparar(cls, zip_newave, zip_cobre, pmo, complementos=()):
@@ -254,3 +265,24 @@ class Caso:
         if self._temporario:
             self._temporario.cleanup()
             self._temporario = None
+
+
+def atualizar_resolucao(caso):
+    """Reindexa sessões anteriores ao catálogo atual, mantendo os dados originais.
+
+    O Streamlit pode conservar instâncias da classe anterior após recarregar os
+    módulos. Não reaproveitar buscas negativas nem mapas feitos por essa classe.
+    A assinatura dos dados e os arquivos temporários usados pelas abas persistem.
+    """
+    if caso is None or (type(caso) is Caso and
+                        getattr(caso, "_revisao_resolucao", None) == revisao_resolucao()):
+        return caso
+    novo = Caso.preparar(
+        Arquivo("newave.zip", caso.newave.nome, caso.newave.conteudo, "Caso ativo").upload(caso.newave.nome),
+        Arquivo("modelo.zip", caso.cobre.nome, caso.cobre.conteudo, "Caso ativo").upload(caso.cobre.nome),
+        caso.pmo.upload(caso.pmo.nome),
+        [a.upload(a.nome) for a in caso.extras.values()])
+    if novo.assinatura != caso.assinatura:
+        raise ErroEntrada("A atualização do catálogo não preservou a identidade dos dados do caso.")
+    novo._temporario, caso._temporario = caso._temporario, None
+    return novo

@@ -9,14 +9,14 @@ habilitação do DGER.DAT (ou a opção explícita do PMO na ausência do DGER).
 
 from __future__ import annotations
 
-from app_unificada.integracao import caso_atual, entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia
+from app_unificada.integracao import caso_atual, entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import json
 import math
 import re
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -32,7 +32,7 @@ from .aba_01_usinas_hidraulicas import (
 from .vazao_minima_cadastral import numero_nao_negativo, reconstruir_referencias
 
 
-TABELA_PARAMETROS = Path(__file__).resolve().parent / "assets" / "tabela_parametros_hidraulicos.png"
+METODOLOGIA_PARAMETROS = texto_metodologia("hidraulicas.parametros")
 
 
 MESES = [
@@ -428,11 +428,11 @@ def _adicionar_comparacao_texto(
     grupo: str,
     variavel: str,
     periodo: str,
-    valor_newave: str,
+    valor_newave: str | None,
     valor_cobre: str,
     detalhe: str = "",
 ) -> None:
-    coincide = valor_newave == valor_cobre
+    coincide = valor_newave is not None and valor_newave == valor_cobre
     linhas.append(
         {
             "codigo_newave": codigo,
@@ -754,18 +754,6 @@ def validar_parametros(
             if float(row["pinst_base_mw"]) == 0.0 and maquinas:
                 primeira = min(maquinas, key=lambda item: (item["ano"], item["mes"]))
                 data_primeira_maquina = date(int(primeira["ano"]), int(primeira["mes"]), 1)
-                data_cobre = str(hydro.get("operational_start_date") or "")
-                _adicionar_comparacao_texto(
-                    linhas,
-                    codigo=codigo,
-                    id_cobre=id_cobre,
-                    nome=nome,
-                    grupo="Expansão",
-                    variavel="Data de entrada em operação",
-                    periodo="",
-                    valor_newave=data_primeira_maquina.isoformat(),
-                    valor_cobre=data_cobre,
-                )
                 # Sem enchimento válido, preserva a referência anterior.
                 data_estagio_entrada = fim_enchimento or data_primeira_maquina
                 entrada_esperada = _id_estagio(
@@ -972,7 +960,7 @@ def assinatura_parametros(
     modif_nao_utilizado: bool = False, erros_fontes_vazao: dict[str, str] | None = None,
 ) -> str:
     """Assinatura versionada de conteúdo, ausência de fontes e tolerâncias."""
-    h = hashlib.sha256(b"ABA03_POTENCIA_TOTAL_V2")
+    h = hashlib.sha256(b"ABA03_PARAMETROS_SEM_DATA_OPERACIONAL_V4")
     for nome, conteudo in (
         ("PMO", pmo_bytes), ("HYDROS", hydros_bytes), ("VOLREF", volref_bytes),
         ("HIDR", hidr_bytes), ("MODIF", modif_bytes), ("DGER", dger_bytes),
@@ -1004,7 +992,7 @@ def mostrar_aba() -> None:
         estado["aba03_explicacao_visivel"] = not explicacao_visivel
         st.rerun()
     if explicacao_visivel:
-        st.image(str(TABELA_PARAMETROS), width="stretch")
+        st.markdown(METODOLOGIA_PARAMETROS)
     coluna_pmo, coluna_cobre, coluna_volref = st.columns(3)
     with coluna_pmo:
         arquivo_pmo = entrada_compartilhada('pmo.dat')
@@ -1013,14 +1001,11 @@ def mostrar_aba() -> None:
     with coluna_volref:
         arquivo_volref = entrada_compartilhada('VOLREF_SAZ.DAT')
     with st.expander("Tolerâncias da comparação", expanded=False):
-        st.write(
-            "Uma diferença menor ou igual à tolerância é considerada coincidente."
-        )
         linha_1 = st.columns(4)
         volume_hm3 = widget(linha_1[0].number_input, 
             "Volumes de cadastro (hm³)",
             min_value=0.0,
-            value=0.51,
+            value=padrao('aba03_tol_volume'),
             step=0.01,
             format="%.4f",
             key="aba03_tol_volume",
@@ -1028,7 +1013,7 @@ def mostrar_aba() -> None:
         potencia_mw = widget(linha_1[1].number_input, 
             "Potência (MW)",
             min_value=0.0,
-            value=0.15,
+            value=padrao('aba03_tol_potencia'),
             step=0.01,
             format="%.4f",
             key="aba03_tol_potencia",
@@ -1036,7 +1021,7 @@ def mostrar_aba() -> None:
         produtividade = widget(linha_1[2].number_input, 
             "Produtividade específica",
             min_value=0.0,
-            value=0.000001,
+            value=padrao('aba03_tol_prod'),
             step=0.000001,
             format="%.8f",
             key="aba03_tol_prod",
@@ -1044,7 +1029,7 @@ def mostrar_aba() -> None:
         perda_cfmed = widget(linha_1[3].number_input, 
             "P.HID. e CFMED",
             min_value=0.0,
-            value=0.051,
+            value=padrao('aba03_tol_perda'),
             step=0.001,
             format="%.4f",
             key="aba03_tol_perda",
@@ -1053,7 +1038,7 @@ def mostrar_aba() -> None:
         evaporacao_mm = widget(linha_2[0].number_input, 
             "Evaporação (mm/mês)",
             min_value=0.0,
-            value=0.0,
+            value=padrao('aba03_tol_evap'),
             step=0.01,
             format="%.4f",
             key="aba03_tol_evap",
@@ -1061,7 +1046,7 @@ def mostrar_aba() -> None:
         volref_hm3 = widget(linha_2[1].number_input, 
             "Volume sazonal (hm³)",
             min_value=0.0,
-            value=0.51,
+            value=padrao('aba03_tol_volref'),
             step=0.01,
             format="%.4f",
             key="aba03_tol_volref",
@@ -1069,14 +1054,14 @@ def mostrar_aba() -> None:
         vazao_enchimento = widget(linha_2[2].number_input, 
             "Vazão de enchimento (m³/s)",
             min_value=0.0,
-            value=0.10,
+            value=padrao('aba03_tol_enchimento'),
             step=0.01,
             format="%.4f",
             key="aba03_tol_enchimento",
         )
         vazao_minima = widget(linha_2[3].number_input,
             "Vazão mínima cadastral (m³/s)",
-            min_value=0.0, value=0.01, step=0.01, format="%.4f",
+            min_value=0.0, value=padrao('aba03_tol_vazao_minima'), step=0.01, format="%.4f",
             key="aba03_tol_vazao_minima",
         )
 

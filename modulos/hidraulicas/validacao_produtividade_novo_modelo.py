@@ -1,10 +1,11 @@
 """Interface aditiva da aba 4; estado isolado da comparação com o PMO."""
+from app_unificada.metodologias import mostrar_metodologia
 from hashlib import sha256
 import json
 
 from app_unificada.apresentacao import st
 
-from app_unificada.integracao import caso_atual, estado, widget
+from app_unificada.integracao import caso_atual, estado, widget, padrao
 from .produtividade_pelas_entradas import (
     FONTES, PERFIL, VERSAO_MOTOR, FonteEntrada,
     executar_validacao_produtividade_entradas, gerar_csv,
@@ -50,35 +51,16 @@ def mostrar_validacao_entradas():
     st.write("Esta validação confere a aplicação correta da metodologia de produtividade, "
              "independentemente da comparação com o PMO apresentada acima.")
     with st.expander("Explicação desta validação", expanded=False):
-        st.write("Do NEWAVE, usamos o cadastro do HIDR.DAT, as usinas e ligações do CONFHD.DAT "
-                 "e o calendário do DGER.DAT. Quando presentes, aplicamos as alterações do MODIF.DAT, "
-                 "os volumes úteis mensais do VOLREF_SAZ.DAT e a identificação de enchimento do EXPH.DAT.")
-        st.write("No Novo Modelo, lemos equivalent_productivity_mw_per_m3s de "
-                 "system/hydro_energy_productivity.parquet por hydro_id e stage_id. Usamos os nomes e IDs "
-                 "de system/hydros.json somente para identificar as usinas e stages.json para conferir "
-                 "o calendário. O PMO.DAT não é usado neste cálculo.")
-        st.write("Sem CMONT, a cota vem do polinômio volume–cota: com referência sazonal, usamos "
-                 "VMIN + volume útil do mês; sem ela, 65% do volume útil para regulação mensal, "
-                 "ou o volume de referência cadastral para diária/semanal. CMONT substitui essa cota; "
-                 "CFUGA substitui o canal de fuga. Aplicamos as perdas e multiplicamos a queda líquida "
-                 "pela produtividade específica, incluindo a parcela fictícia quando a regra a incorpora.")
-        st.write("CMONT e CFUGA seguem a regra temporal do NEWAVE: durante o estudo, cada alteração "
-                 "vale até a próxima. Com sazonalização habilitada no DGER.DAT, o pós-estudo repete "
-                 "os valores efetivamente vigentes em cada mês do último ano do estudo, inclusive "
-                 "os meses sem novo registro. Sem sazonalização, mantém o estado do último mês do estudo.")
-        st.write("No cálculo pontual do parquet da versão 0.17, não há limitador de volume sazonal "
-                 "entre VMIN/VMAX nem de queda negativa. Essas condições são expostas na auditoria, "
-                 "sem ajustar os valores. Aprovação aqui significa reprodução da regra, não "
-                 "certificação de todas as premissas físicas.")
+        mostrar_metodologia(st, "hidraulicas.entradas")
     caso = caso_atual()
     fontes = fontes_do_caso(caso)
     alvos = {nome: caso.obter(nome) for nome in ALVOS}
     erros = {n: caso.erros[n] for n in (*FONTES, *ALVOS) if n in caso.erros}
     tolerancia = float(widget(st.number_input, "Tolerância da produtividade calculada [MW/(m³/s)]",
-                             min_value=0.0, value=0.0001, step=0.0001, format="%.10f", key="tolerancia"))
+                             min_value=0.0, value=padrao('produtividade_tolerancia'), step=0.0001, format="%.10f", key="tolerancia"))
     confirmado = False
     if alvos["conversion_manifest.json"] is None and "conversion_manifest.json" not in erros:
-        confirmado = widget(st.checkbox, "Confirmo que o deck convertido utiliza as regras da versão 0.17.0 (manifesto ausente)",
+        confirmado = widget(st.checkbox, "Confirmo as premissas de cálculo descritas na metodologia (manifesto ausente)",
                             value=False, key="perfil_confirmado")
     sig = assinatura(fontes, alvos, tolerancia, confirmado, erros)
     faltantes = [n for n in FONTES[:3] if fontes[n].conteudo is None]

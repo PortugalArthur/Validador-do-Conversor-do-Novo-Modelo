@@ -82,10 +82,14 @@ def validar(dados, grandeza, tolerancia=0.0):
     tol = numero(tolerancia)
     if tol is None or tol < 0:
         raise ValueError("Tolerância absoluta inválida.")
-    clast = dados.get("fonte_referencia") == "CLAST.DAT"
-    fonte = "CLAST.DAT" if clast else "PMO"
-    arquivo_ref = "CLAST.DAT" if clast else "pmo.dat"
-    inicio, dezembro = limites_estudo(dados["horizonte_referencia"] if clast else dados["horizonte_pmo"])
+    fonte = dados.get("fonte_referencia", "PMO")
+    if fonte not in {"PMO", "CLAST.DAT", "Entradas NEWAVE"}:
+        raise ValueError("Origem de referência térmica não reconhecida.")
+    clast = fonte == "CLAST.DAT"
+    entradas = fonte == "Entradas NEWAVE"
+    externa = clast or entradas
+    arquivo_ref = "Entradas NEWAVE" if entradas else ("CLAST.DAT" if clast else "pmo.dat")
+    inicio, dezembro = limites_estudo(dados["horizonte_referencia"] if externa else dados["horizonte_pmo"])
     erros = []
     problemas_fonte = dados.get("inconsistencias_referencia")
     if problemas_fonte is not None:
@@ -97,7 +101,7 @@ def validar(dados, grandeza, tolerancia=0.0):
     cadastro = dados["df_thermals"].copy().reindex(columns=[
         "thermal_id", "Usina", "CVU cadastro", "bus_id", "Ger. mínima cadastro (MW)",
         "Ger. máxima cadastro (MW)", "Data início operação", "entry_stage_id", "exit_stage_id"])
-    referencia_fonte = dados["df_referencia"] if clast else dados["df_pmo"]
+    referencia_fonte = dados["df_referencia"] if externa else dados["df_pmo"]
     ref = referencia_fonte.copy()
     calendario = dados["df_stages"].copy().reindex(columns=["stage_id", "Data"])
     bounds = dados["df_bounds"].copy().reindex(columns=[
@@ -160,7 +164,9 @@ def validar(dados, grandeza, tolerancia=0.0):
         motivos_fonte = list(dict.fromkeys(r.get("Motivo referência", "") for r in registros
                                           if r.get("Motivo referência", "")))
         if motivos_fonte:
-            referencias[chave_data] = (None, " ".join(motivos_fonte))
+            # Na reconstrução, a capacidade física pode estar disponível mesmo
+            # quando GTMIN é incompatível. Exibi-la não elimina a inconsistência.
+            referencias[chave_data] = (referencias[chave_data][0] if entradas else None, " ".join(motivos_fonte))
     indice_cad = {chave: grupo for chave, grupo in cadastro.groupby("chave")}
     indice_nomes_ref = {chave: grupo for chave, grupo in ref_selecionada.groupby("chave")}
     nomes_todas_grandezas = {chave: grupo for chave, grupo in ref.groupby("chave")}
@@ -214,13 +220,15 @@ def validar(dados, grandeza, tolerancia=0.0):
                     if (not pd.isna(declarado) and numero(declarado) is None) or valor is None:
                         motivos.append("Valor do Novo Modelo ausente, inválido ou não finito.")
                         valor = None
-            dif = referencia - valor if referencia is not None and valor is not None and not motivos else None
+            dif = referencia - valor if referencia is not None and valor is not None and (not motivos or entradas) else None
             if dif is not None and abs(dif) > tol:
                 motivos.append("Diferença superior à tolerância.")
             ingredientes = indice_ref.get((chave, ref_data), [])
             metadados = {coluna: ingredientes[0].get(coluna) if len(ingredientes) == 1 else None for coluna in extras}
             tipo_ref = ("Pós-estudo — dezembro reconstruído do CLAST" if pos else "CLAST mensal reconstruído") if clast else (
                 "Regra de pós-estudo — dezembro do PMO" if pos else "PMO mensal")
+            if entradas:
+                tipo_ref = "Pós-estudo — dezembro calculado das entradas NEWAVE" if pos else "Máximo calculado das entradas NEWAVE"
             linhas.append({
                 "Usina": nome, "Estágio": estagio, "Período": data.strftime("%Y-%m"),
                 "Horizonte": "Pós-estudo" if pos else "Estudo", "Unidade": spec.unidade,
@@ -277,6 +285,12 @@ def excel(resultado, recorte, dados):
             folhas.update({"CLAST anual": dados["df_clast_anual"],
                            "CLAST modificações": dados["df_clast_modificacoes"],
                            "Referência NEWAVE": dados["df_referencia"], "CONFT": dados["df_conft"],
+                           "Proveniência": pd.DataFrame(dados["proveniencia"])})
+        elif resultado.fonte_referencia == "Entradas NEWAVE":
+            folhas.update({"Referência NEWAVE": dados["df_referencia"],
+                           "TERM": dados["df_term"], "CONFT": dados["df_conft"],
+                           "EXPT": dados["df_expt"], "MANUTT": dados["df_manutt"],
+                           "Comparação auxiliar": resultado.tabela,
                            "Proveniência": pd.DataFrame(dados["proveniencia"])})
         else:
             folhas["Dados PMO"] = dados["df_pmo"]

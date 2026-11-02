@@ -6,6 +6,7 @@ tabela de cascatas já apresentada pelo NEWAVE no pmo.dat.
 
 from __future__ import annotations
 
+from app_unificada.metodologias import mostrar_metodologia
 from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
 import hashlib
 import json
@@ -606,11 +607,7 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Formação das cascatas hidráulicas")
-    st.write(
-        "Esta aba reconstrói a cascata do Novo Modelo a partir de id e "
-        "downstream_id do system/hydros.json e compara cada ligação com a "
-        "tabela de cascatas apresentada pelo NEWAVE no pmo.dat."
-    )
+    mostrar_metodologia(st, "hidraulicas.cascatas")
     coluna_pmo, coluna_cobre = st.columns(2)
     with coluna_pmo:
         arquivo_pmo = entrada_compartilhada('pmo.dat')

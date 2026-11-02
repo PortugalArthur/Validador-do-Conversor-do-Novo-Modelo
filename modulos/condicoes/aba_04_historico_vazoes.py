@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import re
 import struct
@@ -565,39 +566,9 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Histórico de vazões — VAZOES.DAT × inflow_history.parquet")
-    st.markdown(
-        "Esta aba verifica se o histórico de vazões naturais mensais por posto "
-        "do `VAZOES.DAT` foi convertido corretamente para o histórico de vazões "
-        "incrementais por `hydro_id` do `inflow_history.parquet`."
-    )
+    st.write(texto_metodologia('condicoes.historico').split("\n\n")[0])
     with st.expander("Como a comparação é executada"):
-        st.markdown(
-            """
-O `VAZOES.DAT` é um arquivo binário sem cabeçalho. Cada registro representa um
-mês e contém uma vazão natural inteira, em m³/s, para cada um dos 320 ou 600
-postos. O `POSTOS.DAT` determina a quantidade e a identidade posicional dos
-postos. O `DGER.DAT` fornece o ano inicial do histórico, os anos eventualmente
-desconsiderados e o mês/ano inicial do estudo.
-
-Somente o histórico efetivamente utilizado, até o **mês anterior ao início do
-estudo**, é comparado. Assim, meses futuros zerados que completem o último ano
-do binário não são confundidos com observações.
-
-O `pmo.dat` relaciona as usinas aos postos e o `hydros.json` relaciona as usinas
-aos `hydro_id` e à cascata. Como o NEWAVE armazena vazões **naturais** e o Novo Modelo
-armazena vazões **incrementais**, para cada usina e mês calcula-se:
-
-```text
-vazão incremental esperada = vazão natural no posto da usina
-                           − Σ vazões naturais nos postos das usinas
-                               imediatamente a montante
-```
-
-O resultado é comparado diretamente com `value_m3s` na mesma janela mensal
-`start_date`/`end_date` do `inflow_history.parquet`. Vazões incrementais
-negativas são preservadas e comparadas normalmente; elas não são erro por si só.
-            """
-        )
+        mostrar_metodologia(st, 'condicoes.historico')
 
     linha_1 = st.columns(3)
     with linha_1[0]:
@@ -617,7 +588,7 @@ negativas são preservadas e comparadas normalmente; elas não são erro por si 
     tolerancia = widget(st.number_input, 
         "Tolerância absoluta (m³/s)",
         min_value=0.0,
-        value=0.01,
+        value=padrao('aba04_tolerancia'),
         step=0.01,
         format="%.6f",
         help="Maior diferença absoluta aceita entre a vazão incremental calculada e o Novo Modelo.",

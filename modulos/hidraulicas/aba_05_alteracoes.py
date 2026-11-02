@@ -6,13 +6,14 @@ entre VMIN e 65% do volume útil para regulação mensal e a cota única no VREF
 para regulação diária/semanal. O Novo Modelo vem de ``hydros.json`` com as
 substituições por estágio de ``hydro_bounds.parquet``.
 A comparação é realizada por usina e estágio. A oitava grandeza,
-``max_generation_mw``, tem motor independente de potência nominal, sem alterar
+``max_generation_mw``, tem motor independente de potência disponível, sem alterar
 os cálculos das sete grandezas anteriores.
 """
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia, html_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, padrao
 import hashlib
 import io
 import json
@@ -84,7 +85,7 @@ TIPOS_PERMANENTES = frozenset({"VAZMIN", "VOLMIN", "VOLMAX", "NUMCNJ", "NUMMAQ"}
 
 STATUS_IGUAL = "IGUAL"
 STATUS_DIVERGENTE = "DIVERGENTE"
-VERSAO_RESULTADO = "turbmax-cfuga-cmont-ano-efetivo-20261018-v3"
+VERSAO_RESULTADO = "potencia-disponivel-teif-ip-20261028-v5"
 
 
 class ErroAba05(Exception):
@@ -1494,6 +1495,32 @@ def construir_series_cobre(
 # ---------------------------------------------------------------------------
 
 
+def _limitar_turbmaxt_ao_teto_declarado(bloco: pd.DataFrame) -> pd.DataFrame:
+    """Aplica o domínio declarado no JSON; nunca usa o alvo lido do parquet.
+
+    temporal_newave preserva o TURBMAXT bruto, base_cobre preserva o teto
+    declarado e base_newave mantém o cálculo físico independente.
+    """
+    bloco = bloco.copy()
+    declarados = bloco["origem_newave"].eq("MODIF_TURBMAXT") & bloco["temporal_newave"].notna()
+    for indice in bloco.index[declarados]:
+        if pd.isna(bloco.at[indice, "base_cobre"]):
+            continue  # Preserva o diagnóstico existente de ausência/correspondência.
+        original = float(bloco.at[indice, "temporal_newave"])
+        teto = float(bloco.at[indice, "base_cobre"])
+        if not math.isfinite(teto) or teto < 0.0:
+            raise ErroAba05("Teto declarado de turbinamento inválido em hydros.json; TURBMAXT não foi limitado.")
+        if original > teto:
+            bloco.at[indice, "valor_newave"] = teto
+            bloco.at[indice, "origem_newave"] = "MODIF_TURBMAXT_LIMITADO_AO_TETO_DECLARADO"
+            bloco.at[indice, "referencia_lado_calculado"] = "TURBMAXT limitado ao teto declarado do Novo Modelo"
+            bloco.at[indice, "observacao"] = (
+                f"TURBMAXT limitado ao teto declarado em hydros.json: "
+                f"{original:.17g} → {teto:.17g} m³/s."
+            )
+    return bloco
+
+
 def normalizar_comparacao_longa(
     newave: pd.DataFrame,
     cobre: pd.DataFrame,
@@ -1533,6 +1560,9 @@ def normalizar_comparacao_longa(
         else:
             bloco.insert(1, "tipo_analise", TIPO_COMPARACAO_NEWAVE_COBRE)
             bloco.insert(2, "referencia_lado_calculado", "Valor calculado a partir das entradas NEWAVE")
+        bloco["observacao"] = ""
+        if grandeza == GRANDEZA_TURBMAX_NEWAVE:
+            bloco = _limitar_turbmaxt_ao_teto_declarado(bloco)
         bloco["tolerancia"] = float(tolerancias[grandeza])
         bloco["diferenca"] = bloco["valor_newave"] - bloco["valor_cobre"]
         bloco["diferenca_absoluta"] = bloco["diferenca"].abs()
@@ -1545,7 +1575,6 @@ def normalizar_comparacao_longa(
             return STATUS_DIVERGENTE
 
         bloco["status"] = bloco.apply(status, axis=1)
-        bloco["observacao"] = ""
         blocos.append(bloco)
     return pd.concat(blocos, ignore_index=True).sort_values(
         ["grandeza", "hydro_id", "stage_id"]
@@ -1705,364 +1734,8 @@ def _preparar_resultados_para_apresentacao(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def gerar_relatorio_metodologia_html() -> bytes:
-    """Gera relatório autocontido sobre todas as regras de cálculo da Aba 5."""
-    html = """<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Metodologia da Aba 5 — Validador hidráulico NEWAVE → Novo Modelo</title>
-<style>
-  body { font-family: Arial, sans-serif; color: #172033; line-height: 1.55;
-         max-width: 980px; margin: 36px auto; padding: 0 28px; }
-  h1 { color: #075985; border-bottom: 3px solid #38bdf8; padding-bottom: 10px; }
-  h2 { color: #0c4a6e; margin-top: 30px; }
-  h3 { color: #155e75; }
-  code, pre { background: #f1f5f9; border-radius: 5px; }
-  code { padding: 2px 5px; }
-  pre { padding: 14px; white-space: pre-wrap; border-left: 4px solid #38bdf8; }
-  table { width: 100%; border-collapse: collapse; margin: 14px 0; }
-  th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; }
-  th { background: #e0f2fe; }
-  .nota { background: #ecfeff; border-left: 4px solid #0891b2; padding: 12px; }
-  @media print { body { margin: 0; max-width: none; } }
-</style>
-</head>
-<body>
-<h1>Metodologia da Aba 5 — Alterações hidráulicas por estágio</h1>
-<p>Esta aba compara, mês a mês, os limites hidráulicos obtidos das entradas
-NEWAVE com os valores gravados nos arquivos Novo Modelo. A explicação abaixo mostra
-de onde vem cada valor e como entram as alterações do estudo. A seção 6 detalha
-o turbinamento máximo, desde a escolha da cota de montante até os ajustes feitos
-na conversão.</p>
-
-<h2>1. Universo de usinas e calendário</h2>
-<p>O universo parte de <code>CONFHD.DAT</code> e <code>HIDR.DAT</code>. Entram as
-usinas EX/EE não fictícias e as usinas NE que possuam enchimento em
-<code>EXPH.DAT</code>. Uma usina é fictícia pela regra estrutural: produtividade
-específica zero e posto compartilhado com outra usina existente geradora. Não há
-exceções por nome. Nomes normalizados únicos associam o código NEWAVE ao ID real
-do <code>hydros.json</code>, sem presumir ordem ou IDs sequenciais. A cobertura
-preserva as usinas sem par; ambiguidades não geram associação automática.</p>
-<p>O calendário é reconstruído de <code>DGER.DAT</code>. Cada mês recebe um
-<code>stage_id</code> sequencial. O período pós-estudo é anexado de acordo com o
-número de anos informado no DGER.</p>
-
-<h2>2. Ordem geral das informações de referência</h2>
-<pre>cadastro HIDR
-→ alterações permanentes de MODIF
-→ cálculo ou valor-base
-→ alterações temporais por data
-→ expansão EXPH, quando aplicável
-→ regra de extensão ao pós-estudo
-→ valor calculado → valor Novo Modelo → diferença → resultado</pre>
-<p>Alterações temporais são funções em degrau: o valor vigora desde sua data até
-o próximo registro. Nos limites <code>VMINT</code>, <code>VMAXT</code>,
-<code>TURBMINT</code>, <code>TURBMAXT</code> e <code>VAZMINT</code>, valores
-absolutos iguais ou superiores a 99990 representam limpeza do limite e retorno
-à regra-base. Essa regra não é aplicada a <code>CFUGA</code> e
-<code>CMONT</code>: seus valores informados são tratados como cotas, com a
-vigência temporal descrita na seção 6.3.</p>
-
-<h2>3. Volume mínimo — min_storage_hm3</h2>
-<p>A base vem do volume mínimo de <code>HIDR.DAT</code>, após <code>VOLMIN</code>
-permanente. Para regulação diária (D) ou semanal (S), o lado NEWAVE usa
-VMIN = VMAX = VREF em todos os estágios. Os valores Novo Modelo continuam sendo
-lidos de <code>hydros.json</code> e <code>hydro_bounds.parquet</code>.
-Para as demais usinas com volume útil positivo, um <code>VMINT</code>
-percentual é convertido para hm³ por:</p>
-<pre>VMIN_temporal = VMIN + (VMINT / 100) × (VMAX − VMIN)</pre>
-<p>Quando a chave de sazonalização de VMINT está ativa, os últimos doze meses do
-estudo são repetidos no pós-estudo; caso contrário, congela-se o último valor.</p>
-
-<h2>4. Volume máximo — max_storage_hm3</h2>
-<p>A base vem do volume máximo de <code>HIDR.DAT</code>, após <code>VOLMAX</code>
-permanente. Para regulação D/S, o lado NEWAVE usa o volume de referência
-também no limite máximo; VMINT/VMAXT não reabrem essa faixa fixa.
-Para as demais usinas com volume útil positivo, um
-<code>VMAXT</code> percentual é convertido por:</p>
-<pre>VMAX_temporal = VMIN + (VMAXT / 100) × (VMAX − VMIN)</pre>
-<p>A extensão pós-estudo segue a chave de sazonalização de VMAXT do DGER.</p>
-
-<h2>5. Turbinamento mínimo — min_turbined_m3s</h2>
-<p>O valor-base é zero. Registros <code>TURBMINT</code> de <code>MODIF.DAT</code>
-entram na data indicada, permanecem até a próxima alteração e congelam no
-pós-estudo.</p>
-
-<h2>6. Como é calculado o turbinamento máximo</h2>
-<p>O turbinamento máximo é a maior vazão que a usina pode passar pelas turbinas,
-expressa em m³/s. Ele depende da quantidade de máquinas, das características das
-turbinas, da potência dos geradores e da altura de queda da água. Por isso, não
-basta somar as vazões nominais das máquinas: é preciso verificar tanto o limite
-das turbinas quanto o dos geradores.</p>
-<p>Antes desse cálculo, são aplicados os comandos permanentes do MODIF.DAT:
-<code>POTEFE</code> substitui a potência unitária do conjunto indicado, em MW,
-e <code>VOLCOTA</code> substitui os cinco coeficientes do polinômio volume–cota.
-Potência zero é respeitada. Os registros e as linhas de origem ficam na auditoria;
-os valores extraídos do Novo Modelo não são recalculados nem modificados.</p>
-<p>A seguir, descrevemos a reprodução do cálculo NEWAVE adotada nesta validação
-e o tratamento feito pelo Novo Modelo. Para usinas com regulação mensal,
-mantemos a cota média integrada entre o volume mínimo e o volume correspondente
-a 65% do volume útil. Essa é a referência adotada pelo validador; o uso da
-expressão “altura equivalente a 65%” no manual, isoladamente, não permite
-concluir que ela seja uma cota pontual.</p>
-
-<h3>6.1. A referência de volume e a altura de queda</h3>
-<p>A cota de montante é o nível da água no reservatório. O HIDR.DAT a relaciona
-com o volume armazenado por um polinômio:</p>
-<pre>z(V) = a0 + a1 × V + a2 × V² + a3 × V³ + a4 × V⁴</pre>
-<p>Nessa expressão, V é o volume em hm³, z(V) é a cota em metros e a0 a a4
-são os coeficientes do polinômio.</p>
-<p><strong>Usinas com regulação mensal.</strong> Primeiro calculamos o volume
-útil e o volume a 65%:</p>
-<pre>VU = VMAX − VMIN
-V65 = VMIN + 0,65 × VU</pre>
-<p>Depois calculamos a média das cotas entre VMIN e V65. Essa média considera
-todo o intervalo de armazenamento, e não apenas o nível da água no ponto V65:</p>
-<pre>z_média = [∫ de VMIN até V65 z(V) dV] / (V65 − VMIN)
-
-F(V) = a0 × V + (a1 / 2) × V² + (a2 / 3) × V³
-       + (a3 / 4) × V⁴ + (a4 / 5) × V⁵
-
-z_média = [F(V65) − F(VMIN)] / (V65 − VMIN)</pre>
-<p>F(V) é a integral do polinômio. Quando V65 = VMIN, não existe intervalo
-para fazer a média; nesse caso, usamos diretamente z(VMIN).</p>
-<p><strong>Usinas a fio d’água e com regulação inferior à mensal.</strong>
-Uma usina com regulação diária ou semanal não é tratada, neste cálculo mensal,
-como um reservatório que armazena água para transferi-la entre meses.
-Para reproduzir seu turbinamento máximo, usamos uma única cota, calculada no
-volume de referência VREF do HIDR.DAT:</p>
-<pre>VMIN = VMAX = VREF
-cota(VREF) = z(VREF)
-z_montante = z(VREF)</pre>
-<p>Essa regra vale para regulação diária (D) e semanal (S), inclusive nos
-limites de armazenamento do lado NEWAVE desta aba. O VREF cadastral
-é um volume fixo e não deve ser confundido com o VOLREF_SAZ, que informa
-referências diferentes ao longo dos meses.</p>
-<p>Definida a cota de montante, descontamos o nível do canal de fuga, que é
-o nível da água a jusante da usina. Isso fornece a queda bruta. Em seguida,
-aplicamos a perda hidráulica cadastrada:</p>
-<pre>H_bruta = z_montante − z_jusante
-
-Se a perda é percentual: H = H_bruta × (1 − perda_percentual / 100)
-Se a perda é em metros:  H = H_bruta − perda_em_metros
-Se não há perda:        H = H_bruta</pre>
-<p>H é a queda líquida em metros. Para usinas mensais, z_montante é a cota
-média integrada; para usinas D/S, é a cota no VREF. Uma cota de montante
-explicitamente informada por CMONT substitui essas referências no mês em que
-estiver vigente.</p>
-
-<h3>6.2. Limites das turbinas, dos geradores e disponibilidade</h3>
-<p>Cada conjunto de máquinas pode ter sua própria vazão e altura de queda
-nominais. Calculamos a capacidade de cada conjunto na queda H e somamos os
-resultados:</p>
-<pre>Q_TURBINA = Σc [n_c × Qef_c × (H / Hef_c)^k]
-P_total = Σc [n_c × Pef_c]</pre>
-<p>n_c é o número de máquinas disponíveis no conjunto c; Qef_c é a vazão
-nominal por máquina, em m³/s; Hef_c é a altura de queda nominal do conjunto,
-em metros; e Pef_c é a potência nominal por máquina, em MW. O expoente k é
-0,5 para turbinas Francis ou Pelton e 0,2 para Kaplan. A soma é feita por
-conjunto, preservando sua altura nominal.</p>
-<p>O gerador impõe outro limite: a potência produzida pela água não pode
-ultrapassar a potência instalada. Usando a produtividade específica ρesp,
-o limite de vazão associado ao gerador é:</p>
-<pre>Produtividade na queda H = ρesp × H
-Q_GERADOR = P_total / (ρesp × H)</pre>
-<p>ρesp é a produtividade específica, em MW por (m³/s × m). O produto ρesp × H
-representa a potência obtida para cada m³/s turbinado. Quanto maior esse produto,
-menor a vazão necessária para atingir a potência máxima do gerador.</p>
-<p>O menor dos dois limites determina a capacidade física. Por fim, aplicamos
-as indisponibilidades forçada (TEIF) e programada (IP), informadas em percentual:</p>
-<pre>Disponibilidade = (1 − TEIF / 100) × (1 − IP / 100)
-TURBMAX = min(Q_TURBINA, Q_GERADOR) × Disponibilidade</pre>
-<p>As fórmulas acima pressupõem dados válidos e queda líquida positiva. Quando
-faltam condições válidas para a correção pela queda, o validador utiliza a soma
-das vazões nominais multiplicada pela disponibilidade. As entradas e parcelas
-do cálculo ficam disponíveis na auditoria.</p>
-
-<h3>6.3. Como entram as alterações do MODIF</h3>
-<p>O cálculo começa com o cadastro do HIDR.DAT e considera as alterações
-permanentes aplicáveis do MODIF.DAT. Alterações temporais passam a valer na
-data informada e permanecem até a próxima mudança do mesmo tipo.</p>
-<p><strong>CFUGA</strong> altera o nível do canal de fuga. A cota de montante
-mantém a referência correspondente à usina, mas a queda líquida muda quando
-muda o nível a jusante. Por isso, os limites de turbina e gerador precisam ser
-recalculados. <strong>CMONT</strong> informa diretamente a cota de montante:
-quando está vigente, usamos essa cota no lugar da obtida pelo polinômio.</p>
-<p><strong>TURBMAXT</strong> informa um limite máximo de turbinamento para o
-período. Na coluna de referência NEWAVE desta aba, seu valor substitui o
-resultado do cálculo físico enquanto estiver vigente. O cálculo físico continua
-visível na auditoria, permitindo comparar o limite informado com a capacidade
-calculada. Valores usados para indicar retirada da restrição restabelecem a
-referência calculada.</p>
-<p>Para usinas em expansão, o EXPH.DAT determina quantas máquinas estão
- disponíveis em cada estágio. Nas usinas existentes, preservam-se as máquinas
-iniciais de HIDR/MODIF e adicionam-se as entradas únicas por conjunto, sem exigir
-enchimento. Na usina nova, mantém-se o início de operação condicionado ao
-enchimento. A potência e a vazão são recalculadas com esse
-número de máquinas. No período pós-estudo, CFUGA e CMONT seguem a opção de
-sazonalização do DGER: quando habilitada, repete-se o estado efetivamente vigente
-em cada mês do último ano do estudo, incluindo os meses sem novo registro.
-Não se recuperam registros antigos de anos diferentes para montar esse padrão.
-Quando desabilitada, conserva-se o estado do último mês do estudo. A repetição
-começa na fronteira estudo/pós-estudo definida pelo DGER, nunca após a última
-alteração do MODIF. O limite explícito de TURBMAXT mantém o último valor
-vigente do estudo, quando não houver retirada da restrição.</p>
-
-<h3>6.4. Como o Novo Modelo escolhe a referência</h3>
-<p>O conversor também considera os limites da turbina e do gerador e aplica
-as indisponibilidades. A diferença importante está na altura de queda usada.
-No cálculo-base de uma usina mensal, sem referência sazonal e sem alterações
-temporais de CFUGA ou CMONT, ele usa a cota média integrada entre VMIN e V65.
-Para usinas com regulação inferior à mensal, a referência cadastral é VREF.</p>
-<p>Quando existe VOLREF_SAZ ou há registros temporais de CFUGA ou CMONT,
-o conversor calcula uma produtividade para cada mês. A partir dela, recupera
-a queda líquida e recalcula o turbinamento:</p>
-<pre>H_mês = Produtividade_mês / ρesp
-TURBMAX_mês = min(Q_TURBINA(H_mês), Q_GERADOR(H_mês)) × Disponibilidade</pre>
-<p><strong>Com VOLREF_SAZ:</strong> o volume informado representa a parcela
-útil acima de VMIN. Sem CMONT vigente, o conversor calcula a cota pontual
-nesse volume, desconta o canal de fuga do mês e aplica as perdas:</p>
-<pre>V_mês = VMIN + VOLREF_SAZ(mês)
-z_montante,mês = z(V_mês)</pre>
-<p>Não se faz uma média integrada nesse passo. Se a referência sazonal da usina
-contém algum mês positivo, um mês com valor zero representa VMIN. Uma série
-inteira de zeros é tratada como ausência de referência sazonal.</p>
-<p><strong>Sem VOLREF_SAZ:</strong> retirar o arquivo elimina a referência
-sazonal, mas não elimina as alterações de canal de fuga. Uma usina mensal que
-tenha CFUGA temporal continua no cálculo por mês. Sem referência sazonal e sem
-CMONT vigente, esse cálculo usa a cota <strong>pontual em V65</strong>.
-Para usinas D/S, usa a cota pontual no VREF cadastral.</p>
-<table>
-<tr><th>Situação da usina mensal</th><th>Cota de montante no conversor</th></tr>
-<tr><td>Sem VOLREF_SAZ e sem registros temporais de CFUGA/CMONT</td>
-<td>Média integrada entre VMIN e V65.</td></tr>
-<tr><td>Com referência sazonal no mês e sem CMONT vigente</td>
-<td>Cota pontual em VMIN + VOLREF_SAZ(mês).</td></tr>
-<tr><td>Com CFUGA temporal, sem referência sazonal e sem CMONT vigente</td>
-<td>Cota pontual em V65, usando o canal de fuga vigente no mês.</td></tr>
-<tr><td>Com CMONT vigente</td><td>Cota de montante informada no MODIF,
-independentemente da referência de volume.</td></tr>
-</table>
-<p>Essa distinção explica por que retirar o VOLREF_SAZ não garante que todos
-os turbinamentos máximos coincidam. No validador, uma usina mensal com CFUGA
-continua usando a média integrada; no conversor, o cálculo mensal pode usar a
-cota pontual em V65. As duas cotas podem ser diferentes mesmo usando exatamente
-o mesmo canal de fuga. Esse comportamento descreve a conversão examinada;
-a confirmação de qual referência reproduz a rotina interna do NEWAVE permanece
-uma questão separada.</p>
-
-<h3>6.5. Restrições inócuas e o aviso de conversão</h3>
-<p>Uma restrição é inócua quando não reduz o que a usina já poderia fazer.
-Por exemplo, se a capacidade máxima declarada é 1.000 m³/s, um limite temporal
-de 1.200 m³/s não permite turbinar mais: a capacidade declarada continua sendo
-1.000 m³/s.</p>
-<p>Nessa situação, o conversor não conserva o valor temporal acima da capacidade
-declarada. Ele o ajusta ao máximo declarado em hydros.json e emite o aviso de
-conversão. A linha pode continuar no Parquet com o valor ajustado; isso não
-significa necessariamente que o registro foi apagado.</p>
-<pre>Exemplo de limite acima da capacidade:
-Capacidade declarada = 1.000 m³/s
-TURBMAXT informado   = 1.200 m³/s
-Máximo exportado    = 1.000 m³/s
-
-Para esse ajuste do limite superior:
-Máximo exportado = min(limite temporal, capacidade máxima declarada)</pre>
-<p>Um limite temporal de 800 m³/s, dentro da faixa declarada, continua
-restringindo a operação e é preservado. A capacidade usada nesse ajuste é a
-<strong>declarada no Novo Modelo</strong>, que não deve ser confundida automaticamente
-com o cálculo de referência NEWAVE. O conversor também ajusta valores de máximo
-que estejam abaixo do mínimo declarado; esse caso exige atenção porque não é
-apenas uma restrição superior inócua.</p>
-<p>O aviso informa quais valores foram ajustados. Por isso, o valor literal de
-TURBMAXT pode diferir do máximo exportado mesmo quando aquele limite mais alto
-não teria efeito adicional sobre a operação.</p>
-
-<h3>6.6. O que aparece na comparação</h3>
-<p>O lado NEWAVE mostra o cálculo adotado no validador, substituído por TURBMAXT
-quando houver um valor vigente. O lado Novo Modelo é lido dos arquivos, sem recálculo:
-parte de <code>generation.max_turbined_m3s</code> em <code>hydros.json</code> e
-usa o valor de <code>hydro_bounds.parquet</code> quando a célula do estágio
-não é nula.</p>
-<pre>Diferença absoluta = |TURBMAX NEWAVE − TURBMAX Novo Modelo|</pre>
-<p>Diferença superior à tolerância é DIVERGENTE. A identificação de um ajuste
-avisado pelo conversor ou de uma referência de cota diferente ajuda a entender
-a origem da diferença, mas não muda o resultado numérico da validação.
-As mesmas regras valem para todas as usinas, sem ajustes por nome.</p>
-
-<h2>7. Vazão defluente mínima — min_outflow_m3s</h2>
-<p>A base é a vazão mínima histórica de <code>HIDR.DAT</code>. <code>VAZMIN</code>
-é aplicado permanentemente; <code>VAZMINT</code> cria a série temporal em degrau.
-O último valor do estudo é congelado no pós-estudo.</p>
-
-<h2>8. Retirada ou adição de água — water_withdrawal_m3s</h2>
-<p>A base é zero. Os componentes de <code>DSVAGUA.DAT</code> da mesma usina e
-mês são somados. A convenção de sinal é convertida por:</p>
-<pre>water_withdrawal_m3s = − valor_DSVAGUA</pre>
-<p>Registros de usinas não materializadas caminham a jusante até a primeira usina
-materializada; a propagação é interrompida ao encontrar uma fictícia. No
-pós-estudo repete-se o padrão do último ano-calendário disponível.</p>
-
-<h2>9. Geração hidráulica mínima — min_generation_mw</h2>
-<p>A base é zero. São utilizados somente os registros de patamar 0 de
-<code>GHMIN.DAT</code>. Cada registro vigora desde sua data até o próximo. No
-pós-estudo, registros POS por mês têm prioridade; meses ausentes usam o padrão
-do último ano de estudo. A fase pré-operacional de uma usina de EXPH mantém
-geração mínima igual a zero.</p>
-
-<h2>10. Consolidação do lado Novo Modelo</h2>
-<p>Para cada <code>hydro_id</code>, <code>stage_id</code> e grandeza:</p>
-<pre>se a célula de hydro_bounds.parquet não for nula:
-    valor Novo Modelo = célula do Parquet
-senão:
-    valor Novo Modelo = valor-base de hydros.json</pre>
-<p>Não há preenchimento para frente ou para trás. Zero é um valor válido. A coluna
-<code>max_generation_mw</code> é validado separadamente como potência nominal por estágio.</p>
-
-<h2>10.1. Potência máxima por estágio — max_generation_mw</h2>
-<p>Do NEWAVE, usamos as quantidades e potências nominais do HIDR.DAT, considerando
-NUMCNJ, NUMMAQ e POTEFE do MODIF.DAT em um cadastro exclusivo desta comparação.
-O EXPH.DAT fornece as datas de entrada das máquinas e o enchimento; o CONFHD.DAT
-identifica a situação das usinas e o DGER.DAT define o calendário.</p>
-<pre>Potência total do estágio = soma das máquinas em operação × potência nominal de cada conjunto</pre>
-<p>Usinas existentes em expansão conservam as máquinas iniciais e recebem as novas
-nas datas declaradas, sem exigir enchimento. Usinas novas não geram antes do término
-do enchimento nem antes da entrada da máquina. Não aplicamos TEIF/IP, produtividade,
-CMONT ou CFUGA à potência nominal. O pós-estudo conserva a configuração final;
-eventos posteriores com interpretação pendente ficam não verificáveis.</p>
-<p>No Novo Modelo, usamos generation.max_generation_mw de system/hydros.json,
-substituído pela célula não nula de max_generation_mw do hydro_bounds.parquet.
-Coluna ausente ou célula nula utiliza a base, mas zero explícito permanece zero.
-Não propagamos valores temporais para outros estágios. Comparamos em MW pela
-tolerância escolhida, sem inventar valores para fontes insuficientes.</p>
-
-<h2>11. Resultado e status</h2>
-<p>O cruzamento final usa exclusivamente <code>hydro_id + stage_id</code>. Para
-TURBMAX, a diferença compara a metodologia NEWAVE reconstruída com o valor
-convertido pelo Novo Modelo:</p>
-<pre>diferença = TURBMAX calculado NEWAVE − TURBMAX Novo Modelo</pre>
-<table>
-<tr><th>Status</th><th>Regra</th></tr>
-<tr><td>IGUAL</td><td>A diferença absoluta não supera a tolerância numérica.</td></tr>
-<tr><td>DIVERGENTE</td><td>A diferença absoluta supera a tolerância.</td></tr>
-<tr><td>NÃO VERIFICÁVEL</td><td>A potência esperada não pôde ser reconstruída pelas fontes NEWAVE; consulte o motivo.</td></tr>
-</table>
-
-<p>Correspondência incompleta ou expansão sem fontes suficientes tornam o
-resultado geral inconclusivo. Os pares identificados continuam disponíveis,
-mas não há aprovação integral de um subconjunto ou de uma tabela vazia.
-Divergente significa diferença numérica, não uma causa comprovada de erro do conversor.</p>
-<p>Na nova comparação de potência, diferença comprovada ou saída inválida
-reprova mesmo que existam pendências. Sem falha comprovada, fonte insuficiente
-impede aprovação integral. Os resultados das sete grandezas anteriores são
-conservados separadamente na auditoria do resultado.</p>
-
-<p class="nota"><strong>Rastreabilidade:</strong> as tabelas da Aba 5 preservam o
-valor-base, o valor temporal, o resultado consolidado e a origem de cada lado,
-permitindo localizar qual arquivo e regra produziram cada comparação.</p>
-</body>
-</html>"""
-    return html.encode("utf-8")
+    """Fontes, cálculos, unidades e prioridade dos valores comparados."""
+    return html_metodologia("Alterações hidráulicas por estágio", texto_metodologia("hidraulicas.alteracoes"))
 
 
 def mostrar_aba() -> None:
@@ -2071,7 +1744,7 @@ def mostrar_aba() -> None:
 
     st.subheader("Alterações hidráulicas por estágio")
     widget(st.download_button, 
-        "Baixar relatório completo da metodologia",
+        "Baixar metodologia",
         data=gerar_relatorio_metodologia_html(),
         file_name="metodologia_aba_05_alteracoes_hidraulicas.html",
         mime="text/html",
@@ -2095,7 +1768,7 @@ def mostrar_aba() -> None:
                 tolerancias[grandeza] = widget(st.number_input, 
                     ROTULOS_GRANDEZAS[grandeza],
                     min_value=0.0,
-                    value=float(TOLERANCIAS_PADRAO.get(grandeza, TOLERANCIA_POTENCIA)),
+                    value=padrao(f"aba05_tol_{grandeza}"),
                     format="%.10f",
                     key=f"aba05_tol_{grandeza}",
                 )
@@ -2120,7 +1793,7 @@ def mostrar_aba() -> None:
             for papel in ("MODIF.DAT", "EXPH.DAT"):
                 if caso.mapa.get(papel) and caso.obter(papel) is None:
                     metadados_potencia["erros_fontes"][papel] = caso.motivo(papel)
-            with st.spinner("Comparando as grandezas hidráulicas e a potência nominal por estágio..."):
+            with st.spinner("Comparando as grandezas hidráulicas e a potência disponível por estágio..."):
                 resultado = validar_aba_05(
                     arquivos_nw,
                     arquivo_json,

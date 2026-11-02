@@ -1,4 +1,5 @@
 """Renderizadores com entradas compartilhadas e execução exclusivamente manual."""
+from app_unificada.metodologias import texto_topologia
 from app_unificada.integracao import caso_atual, widget, resultado_sob_demanda, estado
 from .cadastros import ARQUIVOS, validar_topologia, ErroTopologia
 
@@ -16,76 +17,8 @@ OPCIONAIS = {
     "hidreletricas": ("CONFHD.DAT", "EXPH.DAT", "HIDR.DAT"), "termicas": ("CONFT.DAT",),
     "subsistemas": ("SISTEMA.DAT",), "interligacoes": ("SISTEMA.DAT",), "agrints": ("AGRINT.DAT", "DGER.DAT"),
 }
-FONTES_METODOLOGIA = {
-    "hidreletricas": (
-        "Do NEWAVE, as informações vêm do pmo.dat: da tabela de configuração hidráulica, nas colunas NUM, NOME, POSTO e STATUS; "
-        "da tabela com a coluna PROD.ESP.; e do CRONOGRAMA DE EXPANSAO, no início do enchimento. "
-        "Quando disponíveis no deck, usamos também CONFHD.DAT, nos campos NUM, NOME e U.EXIS, para conferir o cadastro; "
-        "EXPH.DAT, no código da usina e em ENCHIMENTO — INICIO, para verificar o registro de enchimento; "
-        "e HIDR.DAT, na produtividade específica do cadastro, quando é necessário esclarecer uma representação fictícia.",
-        "Já no Novo Modelo, as informações vêm de system/hydros.json, na lista hydros: "
-        "name fornece o nome de cada usina e id fornece seu identificador."
-    ),
-    "termicas": (
-        "Do NEWAVE, as informações vêm do pmo.dat, na seção CONFIGURACAO DAS USINAS TERMICAS, "
-        "nas colunas NUM, NOME e STATUS. Quando disponível no deck, CONFT.DAT complementa a conferência do cadastro "
-        "pelos campos NUM, NOME e U.EXIS.",
-        "Já no Novo Modelo, as informações vêm de system/thermals.json, na lista thermals: "
-        "name fornece o nome de cada usina e id fornece seu identificador."
-    ),
-    "subsistemas": (
-        "Do NEWAVE, as informações vêm do pmo.dat: da coluna NOME na seção DADOS DOS SUBSISTEMAS e dos nomes que aparecem "
-        "nos cabeçalhos da seção CAPACIDADES DE INTERCAMBIO ENTRE OS SUBSISTEMAS. "
-        "Quando disponível no deck, SISTEMA.DAT complementa a lista e informa os códigos originais, "
-        "nos campos NUM e NOME SSIS. do bloco CUSTO DO DEFICIT. Apenas os cadastros são usados, não os custos.",
-        "Já no Novo Modelo, as informações vêm de system/buses.json, na lista buses: "
-        "name fornece o nome de cada subsistema e id fornece seu identificador."
-    ),
-    "interligacoes": (
-        "Do NEWAVE, as informações vêm do pmo.dat, nos cabeçalhos da seção CAPACIDADES DE INTERCAMBIO ENTRE OS SUBSISTEMAS: "
-        "lemos os nomes dos dois subsistemas de cada ligação. Quando disponível no deck, SISTEMA.DAT fornece os códigos originais "
-        "desses subsistemas, nos campos NUM e NOME SSIS. do bloco CUSTO DO DEFICIT, para conferir o nome da linha convertida.",
-        "Já no Novo Modelo, as informações vêm de system/lines.json, na lista lines: id identifica a linha, name informa seu nome, "
-        "e source_bus_id e target_bus_id identificam os subsistemas nas duas extremidades. "
-        "Para saber quais subsistemas são esses, buscamos esses IDs na lista buses de system/buses.json, nos campos id e name."
-    ),
-    "agrints": (
-        "Do NEWAVE, as informações vêm do pmo.dat, nas colunas GRUPO, DE e PARA da seção AGRUPAMENTOS DE INTERCAMBIOS. "
-        "GRUPO identifica o agrupamento; DE e PARA mostram a origem e o destino de cada interligação participante. "
-        "A indicação CONSIDERA AGRUPAMENTO DE INTERCAMBIOS informa se os agrupamentos estão ativados. "
-        "Quando disponíveis no deck, AGRINT.DAT permite conferir os números dos grupos na coluna #AG, "
-        "e DGER.DAT permite conferir a ativação na opção AGRUPAMENTO LIVRE.",
-        "Já no Novo Modelo, as informações vêm de constraints/generic_constraints.json, na lista constraints: "
-        "selecionamos os registros cujo campo name é AGRINT_ seguido do número do grupo. "
-        "Por exemplo, AGRINT_14 representa o grupo 14. O campo id é o identificador da restrição, não o número do grupo. "
-        "No campo expression, line_direct indica fluxo da origem para o destino da linha e line_reverse indica o sentido contrário. "
-        "O número entre parênteses é buscado no campo id da lista lines de system/lines.json. "
-        "Os campos source_bus_id e target_bus_id dessa linha são ligados aos campos id e name da lista buses de system/buses.json, "
-        "para identificar os nomes dos subsistemas envolvidos."
-    ),
-}
-REGRAS = {
-    "hidreletricas": "A comparação verifica se cada usina esperada do NEWAVE tem um cadastro único com o mesmo nome no Novo Modelo. "
-        "Usinas EX e EE são existentes; EE significa existente em expansão. Usinas NE, novas, dependem de registro de enchimento. "
-        "Uma representação fictícia com produtividade nula e posto compartilhado com uma geradora não exige uma usina independente no JSON. "
-        "Um zero arredondado no pmo.dat precisa de confirmação no HIDR.DAT. Os registros não esperados continuam na tabela, com o motivo. "
-        "Esses dados ajudam a decidir quais cadastros devem existir; não estamos comparando produtividade nem outros valores operacionais.",
-    "termicas": "A comparação verifica se cada usina cadastrada no NEWAVE tem um cadastro único com o mesmo nome no Novo Modelo. "
-        "Uma usina não é retirada da lista por ter potência ou geração zero. Potência, geração e custos não são comparados nesta aba.",
-    "subsistemas": "A comparação verifica se cada subsistema do NEWAVE tem um cadastro único com o mesmo nome no Novo Modelo. "
-        "Incluímos também nós fictícios e subsistemas isolados identificados nas fontes NEWAVE. Custos de déficit e outros valores não são comparados.",
-    "interligacoes": "A comparação verifica se existe uma linha para cada par diretamente ligado no NEWAVE e confere seu nome pelos códigos originais. "
-        "Repetições por patamar e os dois sentidos do mesmo par contam como uma ligação. "
-        "Um caminho A–B–C não comprova uma linha direta A–C. Sem códigos originais únicos, a presença pode ser conferida, "
-        "mas a verificação do nome fica inconclusiva. Capacidades e limites não são comparados.",
-    "agrints": "A comparação verifica se cada grupo do NEWAVE aparece uma única vez no Novo Modelo, com o nome correspondente, "
-        "as mesmas interligações participantes e os mesmos sentidos de fluxo. Por exemplo, ALFA → BETA não é BETA → ALFA. "
-        "Troca, falta ou inclusão de uma interligação/sentido reprova a conferência, mesmo que o nome do grupo esteja correto. "
-        "Várias linhas do mesmo grupo contam como um único agrupamento. RE e VminOP não entram nessa lista. "
-        "Lemos a expressão apenas para identificar suas variáveis de fluxo; não comparamos coeficientes, limites ou slack, "
-        "nem calculamos o efeito numérico dos pesos, inclusive sinais e zeros. Uma expressão não reconhecida fica inconclusiva. "
-        "Se a ausência de grupos estiver comprovada, o resultado pode ser Não aplicável; faltar uma seção ou um arquivo, sozinho, não comprova essa ausência.",
-}
+
+
 
 
 def executar_categoria(categoria):
@@ -114,11 +47,7 @@ def mostrar_categoria(categoria):
     st.write("Novo Modelo: cadastros em " + ARQUIVOS[categoria][0] +
              ("; system/lines.json e system/buses.json identificam as linhas e os sentidos usados na expressão."
               if categoria == "agrints" else "; buses.json identifica as extremidades das linhas." if categoria == "interligacoes" else "."))
-    metodologia = "\n\n".join((*FONTES_METODOLOGIA[categoria], REGRAS[categoria],
-        "Na conferência dos nomes, ignoramos apenas diferenças de maiúsculas/minúsculas e espaços. "
-        "Acentos, pontuação e números são mantidos. Não relacionamos registros pela posição na lista nem exigimos IDs consecutivos. "
-        "Cadastros ausentes, adicionais ou duplicados aparecem no resultado. Se as fontes forem insuficientes ou incompatíveis, "
-        "a conclusão fica inconclusiva. A aprovação vale somente para os cadastros conferidos, não para toda a conversão."))
+    metodologia = texto_topologia(categoria)
     if widget(st.button, "Mostrar metodologia", key="metodologia_topologia"):
         estado["mostrar_metodologia"] = not estado.get("mostrar_metodologia", False)
     if estado.get("mostrar_metodologia"):

@@ -8,13 +8,16 @@ que comandos não tipados pelo ``inewave`` também sejam auditados e aplicados.
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
+from app_unificada.metodologias import texto_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, caso_atual, estado, widget, padrao
 import hashlib
 import io
 import math
 import re
 import tempfile
+import csv
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -25,6 +28,8 @@ from .aba_05_alteracoes import (
     expandir_arquivos as expandir_arquivos_base,
     identificar_usinas_materializadas,
     ler_arquivos_dat,
+    construir_horizonte,
+    construir_calendario,
 )
 from .correspondencia_usinas import (
     ErroCorrespondencia, inteiro_valido, ler_identidades, referencias_orfas, resolver_correspondencia,
@@ -36,7 +41,7 @@ STATUS_DIVERGENTE = "Divergente"
 STATUS_AUSENTE = "Ausente no Novo Modelo"
 STATUS_EXCEDENTE = "Excedente no Novo Modelo"
 STATUS_NAO_COMPARAVEL = "Não comparável"
-VERSAO_RESULTADO = "identidade-expansao-20261006"
+VERSAO_RESULTADO = "geometria-vref-referencias-20261028"
 
 TIPOS_GEOMETRICOS = frozenset({"VOLMIN", "VOLMAX", "VOLCOTA", "COTAREA"})
 COEF_VOLUME_COTA = tuple(f"a{i}_volume_cota" for i in range(5))
@@ -52,55 +57,7 @@ ROTULOS_GRANDEZAS = {
     "area_km2": "Área (km²)",
 }
 
-METODOLOGIA_ABA_06 = """### Metodologia da Aba 6 — geometria hidráulica
-
-**1. Arquivos e usinas consideradas.** O lado NEWAVE usa `HIDR.DAT`,
-`CONFHD.DAT` e `MODIF.DAT`, além de `EXPH.DAT` quando aplicável. A seleção de
-usinas considera as EX/EE não fictícias e as NE com enchimento em `EXPH.DAT`.
-O lado Novo Modelo lê
-`system/hydro_geometry.parquet`; seus valores não são recalculados. O cadastro
-`system/hydros.json` fornece nomes e IDs reais para a correspondência única.
-
-**2. Cadastro geométrico efetivo.** O cadastro inicial vem do `HIDR.DAT`.
-O validador lê diretamente no texto do `MODIF.DAT` os comandos permanentes
-`VOLMIN`, `VOLMAX`, `VOLCOTA` e `COTAREA` e os aplica na ordem em que aparecem.
-Quando um comando do mesmo tipo se repete para uma usina, prevalece o último.
-O código NEWAVE é associado ao ID real por nomes normalizados únicos, sem
-presumir ordem ou IDs sequenciais. Ausências e ambiguidades ficam na cobertura,
-sem comparação entre usinas diferentes e sem aprovação integral do subconjunto.
-
-**3. Reconstrução dos pontos.** Para cada usina com dados válidos, a grade tem
-100 volumes igualmente espaçados entre VMIN e VMAX efetivos, incluindo os
-extremos. Se VMIN = VMAX, há um único ponto. Em cada volume `V`, calcula-se
-`cota = max(0, a0 + a1·V + a2·V² + a3·V³ + a4·V⁴)` e, nessa cota,
-`área = max(0, b0 + b1·cota + b2·cota² + b3·cota³ + b4·cota⁴)`.
-Se todos os coeficientes volume–cota forem zero, a curva esperada não tem
-pontos. Cadastros inválidos ou resultados não finitos são registrados como
-inconsistências.
-
-**4. Leitura e alinhamento do Novo Modelo.** O parquet fornece diretamente
-`hydro_id`, `volume_hm3`, `height_m` e `area_km2`. Para cada usina, os registros
-são ordenados pelo volume e recebem `point_id` sequencial. Os pontos esperados
-e os pontos Novo Modelo são associados pelo par `hydro_id` + `point_id`.
-
-**5. Comparação numérica.** Volume, cota e área são comparados separadamente.
-Um valor é **Coincidente** quando
-`|valor Novo Modelo − valor esperado| ≤ tolerância absoluta + tolerância relativa × |valor esperado|`.
-Pontos sem par são classificados como **Ausente no Novo Modelo** ou
-**Excedente no Novo Modelo**. A verificação estrutural também confere a quantidade
-de pontos e os volumes extremos de cada usina.
-
-**6. Resultado e auditoria.** A validação é aprovada somente quando as usinas
-comparáveis coincidem e não existem inconsistências de fonte ou cálculo.
-A memória de cálculo mostra os coeficientes, os pontos reconstruídos e a
-origem das alterações. Se uma divergência coincide com a curva original do
-`HIDR.DAT`, o diagnóstico indica que uma alteração do `MODIF.DAT` pode não
-ter sido considerada; isso é uma hipótese de investigação, não uma causa
-comprovada automaticamente.
-
-**Importante:** o lado NEWAVE desta aba é uma reconstrução dos arquivos de
-entrada, não uma leitura de uma saída calculada pelo executável NEWAVE.
-"""
+METODOLOGIA_ABA_06 = texto_metodologia("hidraulicas.geometria")
 
 
 class ErroAba06(Exception):
@@ -209,6 +166,159 @@ def _decodificar_texto(conteudo: bytes) -> str:
     raise ErroAba06("MODIF.DAT não pôde ser decodificado como UTF-8 ou Latin-1.")
 
 
+def _linhas_csv(conteudo: bytes, nome: str):
+    try:
+        leitor = csv.reader(io.StringIO(_decodificar_texto(conteudo)), delimiter=";", strict=True)
+        for campos in leitor:
+            campos = [c.strip() for c in campos]
+            if campos and campos[0] and not campos[0].startswith(("&", "#", "!")):
+                yield leitor.line_num, campos
+    except csv.Error as exc:
+        raise ErroAba06(f"{nome}: CSV malformado: {exc}.") from exc
+
+
+def nome_csv_referencias(conteudo_indice: bytes | None) -> str | None:
+    """Resolve somente a declaração LIBS; nenhum nome convencional é presumido."""
+    declarados = []
+    for linha, campos in _linhas_csv(conteudo_indice or b"", "indices.csv"):
+        if campos[0].upper() != "HIDRELETRICA-CADASTRO-RESERVATORIO":
+            continue
+        if len(campos) < 3 or not campos[2]:
+            raise ErroAba06(f"indices.csv linha {linha}: arquivo de referências não informado.")
+        nome = campos[2].replace("\\", "/")
+        if nome.startswith("/") or re.match(r"^[A-Za-z]:", nome) or ".." in nome.split("/"):
+            raise ErroAba06(f"indices.csv linha {linha}: caminho de referências inválido.")
+        declarados.append(nome)
+    if len(declarados) > 1:
+        raise ErroAba06("indices.csv: múltiplas declarações de HIDRELETRICA-CADASTRO-RESERVATORIO.")
+    return declarados[0] if declarados else None
+
+
+def complementar_fontes_aba06(caso, arquivos: dict[str, bytes]) -> dict[str, bytes]:
+    """Inclui fontes do ZIP somente nesta aba, respeitando o índice e os uploads DAT."""
+    resultado = dict(arquivos)
+    try:
+        dger = caso.obter("DGER.DAT")
+        if "DGER.DAT" in caso.erros:
+            raise ErroAba06(caso.erros["DGER.DAT"])
+        if dger is not None:
+            resultado["DGER.DAT"] = dger.conteudo
+        indice = caso.newave.localizar("indices.csv", nome_base=True)
+        if indice is not None:
+            resultado["indices.csv"] = indice.conteudo
+            nome = nome_csv_referencias(indice.conteudo)
+            if nome:
+                referencia = caso.newave.localizar(nome)
+                if referencia is None:
+                    raise ErroAba06(f"indices.csv declara {nome}, mas o arquivo não está no ZIP NEWAVE.")
+                resultado[nome] = referencia.conteudo
+    except ErroAba06:
+        raise
+    except (ValueError, OSError) as exc:
+        raise ErroAba06(f"Não foi possível resolver as referências da aba 6: {exc}") from exc
+    # Rejeita colisões em vez de escolher silenciosamente um dos arquivos.
+    expandir_arquivos(resultado)
+    return resultado
+
+
+def _mes_referencia(valor: str, nome: str, linha: int) -> date:
+    if not re.fullmatch(r"\d{4}/\d{2}", valor):
+        raise ErroAba06(f"{nome} linha {linha}: período inválido {valor!r}; esperado AAAA/MM.")
+    try:
+        return date(int(valor[:4]), int(valor[5:]), 1)
+    except ValueError as exc:
+        raise ErroAba06(f"{nome} linha {linha}: período inválido {valor!r}.") from exc
+
+
+def ler_csv_referencias(conteudo: bytes, nome: str) -> tuple[bool, dict]:
+    """Lê valores e linhas de origem; sobreposições não têm precedência implícita."""
+    flags = set()
+    registros = []
+    for linha, campos in _linhas_csv(conteudo, nome):
+        token = campos[0].upper()
+        if token == "VOLUME-REFERENCIAL-TIPO-PADRAO":
+            if len(campos) < 2 or campos[1] not in {"0", "1"}:
+                raise ErroAba06(f"{nome} linha {linha}: tipo de referência deve ser 0 ou 1.")
+            flags.add(int(campos[1]))
+        elif token == "CADH-VOL-REF-PER":
+            registros.append((linha, campos))
+    if len(flags) > 1:
+        raise ErroAba06(f"{nome}: tipos de referência conflitantes.")
+    if flags != {1}:
+        return False, {}
+    por_usina: dict[int, dict[date, tuple[float, int]]] = {}
+    for linha, campos in registros:
+        if len(campos) < 5 or any(campos[5:]) or not campos[1].isdigit() or int(campos[1]) < 1:
+            raise ErroAba06(f"{nome} linha {linha}: CADH-VOL-REF-PER malformado.")
+        inicio = _mes_referencia(campos[2], nome, linha)
+        fim = _mes_referencia(campos[3], nome, linha)
+        try:
+            valor = float(campos[4])
+        except ValueError as exc:
+            raise ErroAba06(f"{nome} linha {linha}: volume de referência inválido.") from exc
+        if not math.isfinite(valor) or fim < inicio:
+            raise ErroAba06(f"{nome} linha {linha}: volume não finito ou intervalo invertido.")
+        codigo = int(campos[1])
+        meses = por_usina.setdefault(codigo, {})
+        atual = inicio
+        while True:
+            if atual in meses:
+                raise ErroAba06(f"{nome} linha {linha}: referências sobrepostas para usina {codigo}, {atual:%Y/%m}.")
+            meses[atual] = (valor, linha)
+            if atual == fim:
+                break
+            atual = date(atual.year + (atual.month == 12), atual.month % 12 + 1, 1)
+    return True, por_usina
+
+
+def referencias_da_grade(arquivos, mapa, cadastro_efetivo) -> tuple[dict, str, tuple]:
+    """Determina referências sem consultar o parquet nem o manifesto do modelo."""
+    nome_indice, indice = _localizar(arquivos, {}, "INDICES", "indices.csv")
+    nome_csv = nome_csv_referencias(indice)
+    usados = [nome_indice] if nome_indice else []
+    if nome_csv is None:
+        return {}, "Sem CSV declarado; referência FPHA mensal no armazenamento inicial, dentro de VMIN/VMAX", tuple(usados)
+    chave = _nome_base(nome_csv)
+    if chave not in arquivos:
+        raise ErroAba06(f"indices.csv declara {nome_csv}, mas o arquivo não foi encontrado no deck.")
+    usados.append(chave)
+    nome_dger, dger_bytes = _localizar(arquivos, mapa, "DGER", "DGER.DAT", obrigatorio=True)
+    from inewave.newave import Dger
+    try:
+        with tempfile.TemporaryDirectory(prefix="validador_aba06_dger_") as temporario:
+            path = Path(temporario) / "DGER.DAT"
+            path.write_bytes(dger_bytes)
+            dger = Dger.read(str(path))
+        usados.append(nome_dger)
+        if dger.funcao_producao_uhe != 0:
+            return {}, f"{nome_dger}: FPHA não habilitada; sem ampliação por referências da FPHA", tuple(usados)
+        calendario = [d.date() for d in construir_calendario(construir_horizonte(dger))["data"]]
+    except Exception as exc:
+        raise ErroAba06(f"DGER.DAT: não foi possível determinar o horizonte e a referência FPHA: {exc}") from exc
+    ativo, registros = ler_csv_referencias(arquivos[chave], nome_csv)
+    if not ativo:
+        return {}, f"{nome_csv}: modo periódico desligado; armazenamento inicial dentro de VMIN/VMAX", tuple(usados)
+    referencias = {}
+    for _, planta in cadastro_efetivo.iterrows():
+        codigo = int(planta["codigo_newave"])
+        meses = registros.get(codigo)
+        if meses is not None:
+            faltantes = [d for d in calendario if d not in meses]
+            if faltantes:
+                raise ErroAba06(f"{nome_csv}: usina {codigo} sem referência para {faltantes[0]:%Y/%m}; série incompleta.")
+            valores = tuple(meses[d][0] for d in calendario)
+            linhas = sorted({meses[d][1] for d in calendario})
+            origem = f"{nome_csv}: CADH-VOL-REF-PER, linhas " + ", ".join(map(str, linhas))
+        else:
+            vref = float(planta["vref_cadastral"])
+            valores = (vref,) if math.isfinite(vref) else ()
+            origem = f"{nome_csv}: usina sem registros periódicos; " + (
+                "VREF do HIDR.DAT" if valores else "VREF indisponível; nenhuma referência para ampliar a grade"
+            )
+        referencias[codigo] = (valores, origem)
+    return referencias, "Referências da FPHA por período", tuple(usados)
+
+
 def _sufixo_valido(sufixo: str) -> bool:
     """Aceita somente unidades ou comentários claramente separados dos números."""
     if not sufixo:
@@ -314,6 +424,8 @@ def montar_cadastro_efetivo(
         "nome_usina",
         "volume_minimo",
         "volume_maximo",
+        "volume_referencia",
+        "tipo_regulacao",
         *COEF_VOLUME_COTA,
         *COEF_COTA_AREA,
     }
@@ -427,6 +539,8 @@ def montar_cadastro_efetivo(
             "vmax_original": float(original["volume_maximo"]),
             "vmin_efetivo": float(atual["volume_minimo"]),
             "vmax_efetivo": float(atual["volume_maximo"]),
+            "tipo_regulacao": str(atual["tipo_regulacao"]).strip().upper(),
+            "vref_cadastral": float(atual["volume_referencia"]) if pd.notna(atual["volume_referencia"]) else math.nan,
             "origem_volume_minimo": origens.get((codigo, "volume_minimo"), "HIDR.DAT"),
             "origem_volume_maximo": origens.get((codigo, "volume_maximo"), "HIDR.DAT"),
             "origem_volume_cota": origens.get((codigo, "volume_cota"), "HIDR.DAT"),
@@ -529,9 +643,18 @@ def ler_deck_newave(arquivos_brutos: dict[str, bytes], hydros_json=None) -> Deck
     cadastro_efetivo, auditoria, inconsistencias = montar_cadastro_efetivo(
         cadastro_original, depara, alteracoes_lidas
     )
+    referencias, regra_referencias, fontes_referencias = referencias_da_grade(
+        arquivos, mapa, cadastro_efetivo
+    )
+    cadastro_efetivo["volumes_referencia_hm3"] = [
+        referencias.get(int(c), ((), ""))[0] for c in cadastro_efetivo["codigo_newave"]
+    ]
+    cadastro_efetivo["origem_referencias"] = [
+        referencias.get(int(c), ((), regra_referencias))[1] for c in cadastro_efetivo["codigo_newave"]
+    ]
     usados = tuple(
         nome
-        for nome in (nome_hidr, nome_confhd, nome_modif, nome_exph)
+        for nome in (nome_hidr, nome_confhd, nome_modif, nome_exph, *fontes_referencias)
         if nome is not None
     )
     return DeckGeometria(
@@ -557,6 +680,32 @@ def _coeficientes(linha: pd.Series, nomes: Sequence[str], sufixo: str) -> tuple[
     return tuple(float(linha[f"{nome}_{sufixo}"]) for nome in nomes)
 
 
+def limites_grade(planta: pd.Series) -> dict[str, Any]:
+    """Faixa de amostragem derivada das entradas, sem modificar VMIN/VMAX."""
+    vmin, vmax = float(planta["vmin_efetivo"]), float(planta["vmax_efetivo"])
+    tipo = str(planta["tipo_regulacao"]).strip().upper()
+    vref = float(planta["vref_cadastral"])
+    referencias = tuple(planta.get("volumes_referencia_hm3", ()))
+    if any(not math.isfinite(v) for v in referencias):
+        raise ErroAba06("Referências da grade contêm volume não finito.")
+    inferior, superior = vmin, vmax
+    regra = "Grade cadastral efetiva"
+    if tipo in {"D", "S"}:
+        if not math.isfinite(vref):
+            raise ErroAba06("VREF cadastral ausente ou não finito para regulação D/S.")
+        inferior = superior = vref
+        regra = "Ponto único no VREF cadastral (D/S)"
+    elif referencias and vmin < vmax:
+        inferior, superior = min(vmin, *referencias), max(vmax, *referencias)
+        if inferior != vmin or superior != vmax:
+            regra = "Grade ampliada pelas referências da FPHA"
+    return dict(tipo_regulacao=tipo, vref_cadastral=vref, regra_grade=regra,
+                volume_minimo_grade_hm3=inferior, volume_maximo_grade_hm3=superior,
+                referencia_minima_hm3=min(referencias) if referencias else math.nan,
+                referencia_maxima_hm3=max(referencias) if referencias else math.nan,
+                origem_referencias=planta.get("origem_referencias", ""))
+
+
 def gerar_geometria_esperada(
     cadastro_efetivo: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[int, pd.DataFrame]]:
@@ -578,12 +727,18 @@ def gerar_geometria_esperada(
         coef_a_original = _coeficientes(planta, COEF_COTA_AREA, "original")
         erro = ""
         aviso = ""
+        grade = {}
         if not all(math.isfinite(v) for v in (vmin, vmax, *coef_h, *coef_a)):
             erro = "VMIN, VMAX ou coeficiente geométrico não finito"
         elif vmin > vmax:
             erro = f"VMIN efetivo ({vmin}) é maior que VMAX efetivo ({vmax})"
         elif all(valor == 0.0 for valor in coef_h):
             aviso = "Polinômio volume–cota efetivo nulo; nenhuma linha esperada"
+        else:
+            try:
+                grade = limites_grade(planta)
+            except (ValueError, TypeError, ErroAba06) as exc:
+                erro = str(exc)
 
         if erro:
             problemas.append(
@@ -598,10 +753,10 @@ def gerar_geometria_esperada(
             volumes = np.asarray([], dtype=float)
         elif aviso:
             volumes = np.asarray([], dtype=float)
-        elif vmin == vmax:
-            volumes = np.asarray([vmin], dtype=float)
+        elif grade["volume_minimo_grade_hm3"] == grade["volume_maximo_grade_hm3"]:
+            volumes = np.asarray([grade["volume_minimo_grade_hm3"]], dtype=float)
         else:
-            volumes = np.linspace(vmin, vmax, 100)
+            volumes = np.linspace(grade["volume_minimo_grade_hm3"], grade["volume_maximo_grade_hm3"], 100)
 
         vmin_orig = float(planta["vmin_original"])
         vmax_orig = float(planta["vmax_original"])
@@ -645,6 +800,7 @@ def gerar_geometria_esperada(
                 "tipos_alteracao": planta["tipos_alteracao"],
                 "aviso_esperado": aviso,
                 "erro_cadastro": erro,
+                **grade,
             }
         )
         if len(volumes) == 0:
@@ -702,12 +858,15 @@ def gerar_geometria_esperada(
                 "area_coef_original_na_cota_efetiva_km2": float(area_b_orig),
                 "vmin_efetivo": vmin,
                 "vmax_efetivo": vmax,
+                "vmin_original": vmin_orig,
+                "vmax_original": vmax_orig,
                 "alterada_modif": bool(planta["alterada_modif"]),
                 "tipos_alteracao": planta["tipos_alteracao"],
                 "origem_volume_minimo": planta["origem_volume_minimo"],
                 "origem_volume_maximo": planta["origem_volume_maximo"],
                 "origem_volume_cota": planta["origem_volume_cota"],
                 "origem_cota_area": planta["origem_cota_area"],
+                **grade,
             }
             for coluna in (*COEF_VOLUME_COTA, *COEF_COTA_AREA):
                 registro[f"{coluna}_original"] = planta[f"{coluna}_original"]
@@ -923,6 +1082,10 @@ def comparar_geometrias(
                     "origem_volume_maximo": linha.get("origem_volume_maximo", ""),
                     "origem_volume_cota": linha.get("origem_volume_cota", ""),
                     "origem_cota_area": linha.get("origem_cota_area", ""),
+                    "regra_grade": linha.get("regra_grade", ""),
+                    "tipo_regulacao": linha.get("tipo_regulacao", ""),
+                    "vref_cadastral": linha.get("vref_cadastral", np.nan),
+                    "origem_referencias": linha.get("origem_referencias", ""),
                 }
             )
     comparacao = pd.DataFrame(linhas)
@@ -999,6 +1162,11 @@ def comparar_geometrias(
                 "volume_minimo_cobre": min_c,
                 "volume_maximo_esperado": max_e,
                 "volume_maximo_cobre": max_c,
+                "vmin_cadastral_efetivo": base.get("vmin_efetivo", np.nan),
+                "vmax_cadastral_efetivo": base.get("vmax_efetivo", np.nan),
+                **{c: base.get(c, "" if c in {"regra_grade", "origem_referencias", "tipo_regulacao"} else np.nan)
+                   for c in ("regra_grade", "tipo_regulacao", "vref_cadastral", "origem_referencias",
+                             "referencia_minima_hm3", "referencia_maxima_hm3")},
                 "alterada_modif": bool(base.get("alterada_modif", False)),
                 "tipos_alteracao": base.get("tipos_alteracao", ""),
                 "status": status,
@@ -1172,21 +1340,15 @@ def mostrar_aba() -> None:
         estado["aba06_metodologia_visivel"] = not metodologia_visivel
         st.rerun()
     if metodologia_visivel:
-        st.write(METODOLOGIA_ABA_06.replace("### ", "").replace("**", "").replace("`", ""))
+        st.markdown(METODOLOGIA_ABA_06)
         widget(st.download_button, 
-            "Baixar relatório completo da metodologia",
+            "Baixar metodologia",
             data=METODOLOGIA_ABA_06.encode("utf-8"),
             file_name="metodologia_aba_06_geometria_hidraulica.md",
             mime="text/markdown",
             key="aba06_relatorio_metodologia",
         )
-    st.write(
-        "Esta validação reconstrói as curvas volume–cota–área diretamente do "
-        "HIDR.DAT, aplica em ordem as alterações geométricas permanentes do "
-        "MODIF.DAT e compara o resultado com hydro_geometry.parquet. "
-        "O cadastro hydros.json identifica os IDs reais por nomes únicos; "
-        "a correspondência e sua cobertura são auditáveis."
-    )
+    st.write(texto_metodologia("hidraulicas.geometria").split("\n\n")[0])
     col_nw, col_cb = st.columns(2)
     with col_nw:
         uploads_newave = arquivos_compartilhados('newave')
@@ -1199,7 +1361,7 @@ def mostrar_aba() -> None:
             tol_abs = widget(st.number_input, 
                 "Tolerância absoluta",
                 min_value=0.0,
-                value=1e-6,
+                value=padrao('aba06_tol_abs'),
                 format="%.12f",
                 key="aba06_tol_abs",
             )
@@ -1207,12 +1369,16 @@ def mostrar_aba() -> None:
             tol_rel = widget(st.number_input, 
                 "Tolerância relativa",
                 min_value=0.0,
-                value=1e-9,
+                value=padrao('aba06_tol_rel'),
                 format="%.12f",
                 key="aba06_tol_rel",
             )
 
-    arquivos_nw = _bytes_uploads(uploads_newave)
+    try:
+        arquivos_nw = complementar_fontes_aba06(caso_atual(), _bytes_uploads(uploads_newave))
+    except ErroAba06 as exc:
+        st.error(str(exc))
+        return
     arquivos_cb = _bytes_uploads(uploads_cobre)
     executar = widget(st.button, 
         "Executar validação da Aba 6",

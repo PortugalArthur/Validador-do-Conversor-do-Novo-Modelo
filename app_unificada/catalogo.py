@@ -77,7 +77,7 @@ FERRAMENTAS = (
         a("hidraulicas", 6, "Geometria hidráulica", "aba_06_geometria_hidraulica", ("HIDR.DAT", "CONFHD.DAT", "MODIF.DAT", H, "system/hydro_geometry.parquet"), ("EXPH.DAT",)),
         a("hidraulicas", 7, "Polinômios de jusante", "aba_07_polinomios_jusante", (P, "polinjus.csv", "HIDR.DAT", H, "system/tailrace_curves.parquet")),
         a("hidraulicas", 8, "FPHA e janela de ajuste", "aba_08_fpha", (P, "fpha_eco.csv", "DGER.DAT", H, S, "system/hydro_production_models.json")),
-        a("hidraulicas", 9, "Produtividade acumulada — VminOP", "aba_09_produtividade_acumulada", (P, H, S, "constraints/generic_parameters.json")),
+        a("hidraulicas", 9, "Produtividade própria — PRODT", "aba_09_produtividade_acumulada", (P, H, S, "system/hydro_energy_productivity.parquet")),
     )),
     Ferramenta("intercambios", "Intercâmbios", "Intercâmbios, agrupamentos AGRINT e restrições elétricas.", (
         a("intercambios", 1, "Intercâmbios entre subsistemas", "aba_01_intercambios_subsistemas", (P, B, L, "constraints/line_bounds.parquet")),
@@ -108,9 +108,9 @@ FERRAMENTAS = (
         a("carga", 6, "Duração dos patamares", "valida_CNSP", ("PATAMAR.DAT", S), funcao="_render_block_duration_validation"),
     )),
     Ferramenta("termicas", "Térmicas", "Geração mínima, geração máxima e custo de geração, incluindo pós-estudo.", (
-        # O PMO permite abrir consultas; a interface verifica as dependências da comparação.
+        # Fontes principais habilitam as subabas; a interface verifica as demais dependências.
         Aba("minima", "1. Geração térmica mínima", "modulos.termicas.validador_CB_NW", "renderizar_termicas", (P,), (TH, TB, S)),
-        Aba("maxima", "2. Geração térmica máxima", "modulos.termicas.validador_CB_NW", "renderizar_termicas", (P,), (TH, TB, S)),
+        Aba("maxima", "2. Geração térmica máxima", "modulos.termicas.validador_CB_NW", "renderizar_termicas", ("DGER.DAT", "CONFT.DAT", "TERM.DAT"), ("EXPT.DAT", "MANUTT.DAT", P, TH, TB, S)),
         Aba("custo", "3. Custo de geração", "modulos.termicas.validador_CB_NW", "renderizar_termicas", ("CLAST.DAT",), ("CONFT.DAT", "DGER.DAT", TH, TB, S)),
     )),
     Ferramenta("parquet", "Visualizador de parquet", "Consulta dos arquivos convertidos, sem edição.", ()),

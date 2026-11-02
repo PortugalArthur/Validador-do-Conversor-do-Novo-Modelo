@@ -7,7 +7,8 @@ navegador.
 
 from __future__ import annotations
 
-from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, resultado_sob_demanda
+from app_unificada.metodologias import mostrar_metodologia
+from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, resultado_sob_demanda, padrao
 import hashlib
 import importlib.util
 import json
@@ -2471,19 +2472,7 @@ def _format_pt(value: float, decimals: int = 4) -> str:
 
 
 def _render_load_validation() -> None:
-    st.write("Esta comparação da carga bruta utiliza os seguintes arquivos:")
-    st.write(
-        "NEWAVE: usamos o arquivo pmo.dat enviado separadamente na entrada inicial. "
-        "Dele, lemos os valores mensais das seções “DADOS DE MERCADO TOTAL DE ENERGIA” "
-        "e “DADOS DE CARGA ADICIONAL DE ENERGIA” e somamos mercado total e carga adicional "
-        "para obter a carga bruta."
-    )
-    st.write(
-        "Novo Modelo: usamos o arquivo scenarios/load_seasonal_stats.parquet, "
-        "obtido do ZIP Novo Modelo enviado na entrada inicial. Dele, lemos diretamente "
-        "os valores da coluna mean_mw, por barra (bus_id) e estágio (stage_id), "
-        "e os comparamos com a carga bruta obtida do pmo.dat."
-    )
+    mostrar_metodologia(st, 'carga.bruta')
     pmo_file = entrada_compartilhada('pmo.dat')
     parquet_file = entrada_compartilhada('scenarios/load_seasonal_stats.parquet')
     ready = pmo_file is not None and parquet_file is not None
@@ -2492,7 +2481,7 @@ def _render_load_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação da carga (MW)",
         min_value=0.0,
-        value=0.01,
+        value=padrao('load_tolerance'),
         step=0.01,
         format="%.4f",
         key="load_tolerance",
@@ -2667,23 +2656,7 @@ def _render_load_validation() -> None:
 
 
 def _render_factor_validation() -> None:
-    st.write("Esta comparação dos fatores de carga por patamar utiliza os seguintes arquivos:")
-    st.write(
-        "NEWAVE: usamos os arquivos PATAMAR.DAT e SISTEMA.DAT disponibilizados na entrada inicial. "
-        "Do PATAMAR.DAT, lemos os fatores mensais da seção “CARGA (P.U. DEMANDA MED.)”, "
-        "que transformam a carga média mensal em carga de cada patamar. "
-        "O SISTEMA.DAT é usado para identificar os subsistemas e os períodos da comparação."
-    )
-    st.write(
-        "Novo Modelo: usamos o arquivo scenarios/load_factors.json, obtido do ZIP Novo Modelo "
-        "enviado na entrada inicial. Dele, lemos diretamente os valores do campo factor "
-        "na lista block_factors, por barra (bus_id), estágio (stage_id) e patamar (block_id), "
-        "e os comparamos com os fatores obtidos do PATAMAR.DAT."
-    )
-    st.write(
-        "Nesta aba, comparamos somente os fatores de carga; "
-        "a duração dos patamares não faz parte desta validação."
-    )
+    mostrar_metodologia(st, 'carga.fatores')
 
     upload1, upload2, upload3 = st.columns(3)
     sistema_file = entrada_compartilhada('SISTEMA.DAT')
@@ -2692,7 +2665,7 @@ def _render_factor_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação dos fatores",
         min_value=0.0,
-        value=0.000001,
+        value=padrao('factor_tolerance'),
         step=0.000001,
         format="%.8f",
         key="factor_tolerance",
@@ -2891,17 +2864,7 @@ def _render_factor_validation() -> None:
 # Palavra-chave para localizar a tela: ABA 3 INTERFACE GERACAO NAO CONTROLADA
 # =============================================================================
 def _render_non_controllable_validation() -> None:
-    st.write("VALIDAÇÃO 3 — GERAÇÃO NÃO CONTROLADA MÉDIA")
-    st.write("Geração Novo Modelo (MW) = max_generation_mw × mean")
-    st.write("O que está sendo validado?")
-    st.write(
-        "O SISTEMA.DAT informa a geração média de cada tipo de fonte por "
-        "subsistema e mês. No Novo Modelo, o cadastro informa "
-        "max_generation_mw e o Parquet informa a disponibilidade "
-        "média mean. O programa multiplica essas duas parcelas e "
-        "compara o resultado por estágio. O nome da fonte é apenas informativo: "
-        "ele nunca é usado como chave."
-    )
+    mostrar_metodologia(st, 'carga.ncs')
 
     upload1, upload2, upload3 = st.columns(3)
     sistema_file = entrada_compartilhada('SISTEMA.DAT')
@@ -2910,7 +2873,7 @@ def _render_non_controllable_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação da geração (MW)",
         min_value=0.0,
-        value=0.01,
+        value=padrao('ncs_tolerance'),
         step=0.01,
         format="%.4f",
         key="ncs_tolerance",
@@ -3130,20 +3093,7 @@ def _render_non_controllable_validation() -> None:
 # Palavra-chave para localizar a tela: ABA 4 INTERFACE FATORES GERACAO NAO CONTROLADA
 # =============================================================================
 def _render_non_controllable_factor_validation() -> None:
-    st.write("VALIDAÇÃO 4 — FATORES DA GERAÇÃO NÃO CONTROLADA POR PATAMAR")
-    st.write("PATAMAR.DAT · USINAS NÃO SIMULADAS = non_controllable_factors.json · factor")
-    st.write("O que está sendo comparado?")
-    st.write(
-        "O SISTEMA.DAT identifica os tipos de fonte existentes e sua ordem "
-        "técnica. O PATAMAR.DAT informa o fator de cada fonte, subsistema, mês "
-        "e patamar. No Novo Modelo, o mesmo valor aparece em "
-        "non_controllable_factors[].block_factors[].factor."
-    )
-    st.write(
-        "A chave da comparação é formada por código do subsistema + índice "
-        "da fonte + data + patamar. O nome da fonte não é usado como chave. "
-        "Nesta validação, a duração dos patamares não é comparada."
-    )
+    mostrar_metodologia(st, 'carga.fatores_ncs')
 
     upload1, upload2, upload3 = st.columns(3)
     sistema_file = entrada_compartilhada('SISTEMA.DAT')
@@ -3152,7 +3102,7 @@ def _render_non_controllable_factor_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação dos fatores da geração não controlada",
         min_value=0.0,
-        value=0.000001,
+        value=padrao('ncs_factor_tolerance'),
         step=0.000001,
         format="%.10f",
         key="ncs_factor_tolerance",
@@ -3397,24 +3347,7 @@ def _render_non_controllable_factor_validation() -> None:
 # Palavra-chave para localizar a tela: ABA 5 INTERFACE CARGA LIQUIDA
 # =============================================================================
 def _render_net_load_validation() -> None:
-    st.write("VALIDAÇÃO 5 — CARGA LÍQUIDA POR SUBSISTEMA E PATAMAR")
-    st.write(
-        "Carga líquida Novo Modelo = (mean_mw × fator da carga) "
-        "− Σ(max_generation_mw × mean × fator da fonte)"
-    )
-    st.write("O que está sendo validado?")
-    st.write(
-        "O programa calcula primeiro a carga bruta de cada patamar. Depois, "
-        "calcula a geração de cada fonte não simulada no mesmo patamar e soma "
-        "as fontes do subsistema. A subtração dessas parcelas produz a carga "
-        "líquida do Novo Modelo, que é comparada com o bloco "
-        "DADOS DE MERCADO LIQUIDO DE ENERGIA do pmo.dat."
-    )
-    st.write(
-        "O pmo.dat apresenta valores sem casas decimais. O programa não "
-        "arredonda os valores antes de comparar: a aceitação da diferença é "
-        "controlada pela tolerância escolhida pelo usuário."
-    )
+    mostrar_metodologia(st, 'carga.liquida')
 
     st.markdown("**Arquivo NEWAVE**")
     pmo_file = entrada_compartilhada('pmo.dat')
@@ -3434,7 +3367,7 @@ def _render_net_load_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação da carga líquida (MW)",
         min_value=0.0,
-        value=0.5,
+        value=padrao('net_load_tolerance'),
         step=0.01,
         format="%.4f",
         key="net_load_tolerance",
@@ -3706,16 +3639,7 @@ def _render_net_load_validation() -> None:
 # Palavra-chave para localizar a tela: ABA 6 INTERFACE DURACAO DOS PATAMARES
 # =============================================================================
 def _render_block_duration_validation() -> None:
-    st.write("VALIDAÇÃO 6 — DURAÇÃO DOS PATAMARES")
-    st.write(
-        "Duração Novo Modelo (pu) = horas do bloco ÷ Σ horas dos blocos do estágio"
-    )
-    st.write("O que está sendo comparado?")
-    st.write(
-        "O Novo Modelo representa cada mês com seu real número de horas, diferentemente do NEWAVE "
-        "em que todos os estágios do problema são representados com 730 horas, contudo, a "
-        "duração relativa de cada patamar deve ser a mesma."
-    )
+    mostrar_metodologia(st, 'carga.duracoes')
 
     upload1, upload2 = st.columns(2)
     patamar_file = entrada_compartilhada('PATAMAR.DAT')
@@ -3723,7 +3647,7 @@ def _render_block_duration_validation() -> None:
     tolerance = widget(st.number_input, 
         "Tolerância da comparação das durações em pu",
         min_value=0.0,
-        value=0.000001,
+        value=padrao('duration_tolerance'),
         step=0.000001,
         format="%.10f",
         key="duration_tolerance",

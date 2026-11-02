@@ -6,6 +6,7 @@ entidades efetivamente criadas no system/hydros.json do Novo Modelo.
 
 from __future__ import annotations
 
+from app_unificada.metodologias import mostrar_metodologia
 from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget
 import json
 import re
@@ -484,10 +485,7 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Presença e identificação das usinas hidráulicas")
-    st.write(
-        "Esta aba verifica se todas as usinas consideradas pelo NEWAVE no "
-        "pmo.dat foram criadas no system/hydros.json do Novo Modelo."
-    )
+    mostrar_metodologia(st, "hidraulicas.presenca")
 
     coluna_pmo, coluna_cobre = st.columns(2)
     with coluna_pmo:

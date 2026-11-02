@@ -6,6 +6,7 @@ mantidas separadas para facilitar a inclusão de novas abas no aplicativo.
 
 from __future__ import annotations
 
+from app_unificada.metodologias import texto_metodologia, mostrar_metodologia
 from app_unificada.integracao import entrada_compartilhada, arquivos_compartilhados, estado, widget, resultado_sob_demanda
 import json
 import re
@@ -364,26 +365,9 @@ def mostrar_aba() -> None:
     from app_unificada.apresentacao import st
 
     st.subheader("Parâmetros CVaR: Alpha e Lambda")
-    st.markdown(
-        "Compara, estágio a estágio, os parâmetros impressos no `pmo.dat` "
-        "com `risk_measure.cvar.alpha` e `lambda` do `stages.json`."
-    )
+    st.write(texto_metodologia('risco.cvar').split("\n\n")[0])
     with st.expander("Metodologia e rastreabilidade"):
-        st.markdown(
-            """
-            - As matrizes **ALFA** e **LAMBDA** são localizadas dentro da seção
-              `***DADOS DO MECANISMO DE AVERSAO AO RISCO (CVAR)`, sem números
-              de linha fixos.
-            - O identificador exibido é o `id` explícito de cada estágio Novo Modelo;
-              sua `start_date` determina o ano/mês da referência NEWAVE.
-            - O esperado no Novo Modelo é sempre `valor NEWAVE / 100`.
-            - Após o último ano numérico do estudo, repete-se o perfil mensal
-              desse último ano. A linha `POS` é lida para rastreabilidade, mas
-              não se sobrepõe a essa regra.
-            - A igualdade usa decimais exatos, sem arredondamento e sem
-              tolerância. Assim, qualquer diferença real aparece na tabela.
-            """
-        )
+        mostrar_metodologia(st, 'risco.cvar')
 
     c1, c2 = st.columns(2)
     pmo_fonte = entrada_compartilhada('pmo.dat')

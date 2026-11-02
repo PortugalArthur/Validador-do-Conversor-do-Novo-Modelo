@@ -11,6 +11,7 @@ from hashlib import sha256
 import pickle
 from pathlib import PurePath
 import streamlit as st
+from .parametros_validacao import padrao
 
 _escopo = ContextVar("validador_escopo", default=None)
 
@@ -114,6 +115,12 @@ def widget(funcao, *args, preservar_rotulo=False, **kwargs):
     chave_widget = "widget." + _prefixo() + str(chave)
     chave_parametro = "parametro." + _prefixo() + str(chave)
     kwargs["key"] = chave_widget
+    if nome == "number_input" and chave == "aba1_tolerancia" and chave_parametro not in st.session_state:
+        # Migração localizada da antiga chave automática, mantendo a escolha atual.
+        frame = inspect.currentframe().f_back
+        antiga = f"parametro.{_prefixo()}{PurePath(frame.f_code.co_filename).name}:{frame.f_lineno}:{rotulo}"
+        if antiga in st.session_state:
+            st.session_state[chave_parametro] = st.session_state[antiga]
     if nome in _PERSISTENTES:
         if chave_parametro in st.session_state and chave_widget not in st.session_state:
             salvo = st.session_state[chave_parametro]

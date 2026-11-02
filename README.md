@@ -38,6 +38,12 @@ Clique em **Preparar dados** e escolha uma ferramenta. A disponibilidade de cada
 
 As validações mantêm seus controles de tolerância, filtros e exportações. Ajuste as tolerâncias conforme o critério do teste; diferenças não devem ser ocultadas por ajustes nos dados comparados. O visualizador de parquet é somente de consulta.
 
+## Executar todas as validações
+
+Na tela inicial, o botão **Executar todas as validações disponíveis** permite executar as comparações do caso preparado e consultar um resumo das aprovações e reprovações, com a localização das validações reprovadas. As tolerâncias ajustadas nas abas individuais são utilizadas também na execução geral; quando não houver ajuste, são utilizados os respectivos padrões. Falta de arquivos ou de referência suficiente é informada separadamente.
+
+Na aba 4 de Hidráulicas, a execução geral utiliza somente a validação do Novo Modelo pelas entradas NEWAVE. A comparação com o `pmo.dat` permanece disponível na execução individual. Em Térmicas, a geração máxima utiliza as entradas NEWAVE e o ajuste do máximo até a geração mínima vigente quando necessário; as comparações principal e auxiliar usam os mesmos valores. Seu padrão de tolerância é 0,01 MW.
+
 ## Instalação manual
 
 Como alternativa ao inicializador, instale Python 3.14 e execute os comandos abaixo na pasta do projeto.
@@ -76,7 +82,7 @@ modulos/                    Comparadores e recursos visuais
 
 Esta distribuição contém o código e os recursos necessários para execução. Não inclui decks, resultados de validação, apresentações, relatórios internos, testes internos ou ambientes virtuais da pasta de trabalho.
 
-Inclui testes sintéticos de regressão dos fatores do PATAMAR.DAT, sem dados de casos reais. Após a instalação manual, execute no Windows:
+Inclui testes automatizados de regressão dos comparadores, do reconhecimento dos arquivos, da interface e da execução geral, sem distribuir decks reais. Após a instalação manual, execute no Windows:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
